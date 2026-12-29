@@ -42,6 +42,19 @@ struct AppleIntegrationTests {
         #expect(output.drained)
         #expect(output.samples.contains { abs($0) > 0.05 })
 
+        let savedOutput = try await checkRecording(recording, input: input, output: output,
+                                                   voice: voice, synthesized: synthesized)
+        // Transcribe the saved output PCM.
+        let decoder = try await AppleRecognizer(language: target)
+        let result = try Example.resample(savedOutput, rate: output.rate)
+        var heard = ""
+        try await decoder.recognize(Example.stream(result)) { if $0.isFinal { heard += $0.text } }
+        print(target.rawValue, "audio decoded", heard)
+        #expect(heard.lowercased().contains(keyword))
+    }
+
+    private func checkRecording(_ recording: SessionRecording, input: [Int16], output: RecordedOutput,
+                                voice: AppleVoice, synthesized: Int) async throws -> [Float] {
         let page = try await recording.finish().value
         #expect(page != nil)
         let data = input + [Int16](repeating: 0, count: inputRate)
@@ -63,13 +76,7 @@ struct AppleIntegrationTests {
         let mismatch = zip(savedOutput, output.samples).enumerated().first { $0.element.0 != $0.element.1 }
         #expect(outputMatches, "Output frames: \(savedOutput.count) of \(output.samples.count), mismatch \(String(describing: mismatch))")
 
-        // Transcribe the saved output PCM.
-        let decoder = try await AppleRecognizer(language: target)
-        let result = try Example.resample(savedOutput, rate: output.rate)
-        var heard = ""
-        try await decoder.recognize(Example.stream(result)) { if $0.isFinal { heard += $0.text } }
-        print(target.rawValue, "audio decoded", heard)
-        #expect(heard.lowercased().contains(keyword))
+        return savedOutput
     }
 
     @Test func chooseAnotherVoiceAndRejectWrongLanguage() async throws {
@@ -87,23 +94,7 @@ struct AppleIntegrationTests {
 
     @Test(.timeLimit(.minutes(1)))
     func koreanQuestionKeepsItsPredicateAcrossShortPauses() async throws {
-        let voice = try AppleVoice(.korean)
-        defer { voice.stop() }
-        var samples = [Int16]()
-        for part in ["질문하실", "분", "계신가요?"] {
-            var audio = [Float]()
-            var rate = 0.0
-            for try await block in voice.synthesize(part) {
-                rate = block.rate
-                audio += block.samples
-            }
-            // Replace the voice's variable padding with half a second of quiet.
-            let pcm = try Example.resample(audio, rate: rate)
-            let first = try #require(pcm.firstIndex { abs(Int($0)) > 160 })
-            let last = try #require(pcm.lastIndex { abs(Int($0)) > 160 })
-            samples += pcm[first...last]
-            samples += Array(repeating: 0, count: inputRate / 2)
-        }
+        let samples = try await koreanSpeech(["질문하실", "분", "계신가요?"], gap: inputRate / 2)
         let recognizer = try await AppleRecognizer(language: .korean)
         var lines = [String]()
         let buffer = Utterances(language: .korean, preview: { _ in }) { lines.append($0.text) }
@@ -112,6 +103,75 @@ struct AppleIntegrationTests {
         #expect(lines.count == 1)
         let question = try #require(lines.first)
         #expect(question.contains("질문") && question.contains("분") && question.contains("계신"))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func continuousKoreanKeepsTheLastPredicateAndStartsSpeakingEarly() async throws {
+        let samples = try await koreanSpeech([
+            "이번 회의에서는 지난주에 논의한 내용을 다시 살펴보고 다음 달에 진행할 프로젝트의 계획을 함께 검토한 다음",
+            "참석하신 분들의 의견을 모으겠습니다."
+        ], gap: 0)
+        let voice = try AppleVoice(.english)
+        let output = RecordedOutput()
+        let recording = try SessionRecording(parent: URL(filePath: "/tmp"), source: .korean, target: .english,
+                                             voice: (voice.voice.name, voice.voice.identifier), example: true)
+        defer { try? FileManager.default.removeItem(at: recording.folder) }
+        let recognizer = try await AppleRecognizer(language: .korean)
+        recognizer.recording = recording
+        let relay = try await Interpreter(recognizer: recognizer,
+                                          translator: AppleTranslator(source: .korean, target: .english),
+                                          voice: voice, output: output)
+        defer { relay.stop() }
+        _ = try await voice.warmUp(Language.english.example)
+        var lines = [String]()
+        var translations = [String]()
+        var firstAudio: Duration?
+        let start = ContinuousClock.now
+        try await relay.run(Example.stream(samples), recording: recording) { event in
+            switch event {
+            case let .confirmed(text): lines.append(text.filter(\.isLetter))
+            case let .translation(_, text): translations.append(text)
+            case .synthesized: firstAudio = firstAudio ?? start.duration(to: .now)
+            default: break
+            }
+        }
+        let latency = try #require(firstAudio)
+        print("Continuous Korean", lines, translations, "first audio", latency)
+        #expect(latency < .seconds(Double(samples.count) / Double(inputRate)))
+        try #require(lines.count == 2)
+        #expect(lines.first?.hasSuffix("살펴보고") == true)
+        #expect(lines.last?.contains("참석하신분들의의견을모으겠습니다") == true)
+        #expect(lines.joined().components(separatedBy: "살펴보고").count == 2)
+        #expect(translations.count == lines.count)
+        let tail = try #require(translations.last?.lowercased())
+        #expect(["opinion", "feedback", "view"].contains(where: tail.contains))
+        #expect(output.drained && output.samples.contains { abs($0) > 0.05 })
+        _ = try await checkRecording(recording, input: samples, output: output,
+                                     voice: voice, synthesized: lines.count)
+        let first = try loadRecord(1, in: recording.folder)
+        let second = try loadRecord(2, in: recording.folder)
+        #expect(first.endFrame == second.startFrame)
+    }
+
+    private func koreanSpeech(_ parts: [String], gap: Int) async throws -> [Int16] {
+        let voice = try AppleVoice(.korean)
+        defer { voice.stop() }
+        var samples = [Int16]()
+        for part in parts {
+            var audio = [Float]()
+            var rate = 0.0
+            for try await block in voice.synthesize(part) {
+                rate = block.rate
+                audio += block.samples
+            }
+            // Replace the voice's variable padding with a known gap.
+            let pcm = try Example.resample(audio, rate: rate)
+            let first = try #require(pcm.firstIndex { abs(Int($0)) > 160 })
+            let last = try #require(pcm.lastIndex { abs(Int($0)) > 160 })
+            samples += pcm[first...last]
+            samples += Array(repeating: 0, count: gap)
+        }
+        return samples
     }
 
     @Test(.timeLimit(.minutes(1)))

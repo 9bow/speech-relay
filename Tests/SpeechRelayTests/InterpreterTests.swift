@@ -136,7 +136,7 @@ struct InterpreterTests {
         #expect(lines.count == 1)
     }
 
-    @Test func longKoreanSpeechHasAnAudioLimitAndClearEndingsDoNotWait() {
+    @Test func durationAloneDoesNotSeparateAKoreanPredicateAndClearEndingsDoNotWait() {
         var lines = [String]()
         let buffer = Utterances(language: .korean, preview: { _ in }) { lines.append($0.text) }
         buffer.receive(Transcript(text: "네", endFrame: 1000, isFinal: true))
@@ -144,7 +144,61 @@ struct InterpreterTests {
         #expect(lines == ["네", "좋습니다"])
         buffer.receive(Transcript(text: "앞서 논의한", startFrame: 8000, endFrame: 44000, isFinal: true))
         buffer.receive(Transcript(text: "안건에 대해", startFrame: 44000, endFrame: 104000, isFinal: true))
-        #expect(lines.last == "앞서 논의한 안건에 대해")
+        #expect(lines == ["네", "좋습니다"])
+        buffer.receive(Transcript(text: "말씀드리겠습니다.", startFrame: 104000, endFrame: 140000, isFinal: true))
+        #expect(lines.last == "앞서 논의한 안건에 대해 말씀드리겠습니다.")
+    }
+
+    @Test func verifiedKoreanClauseFlushesImmediatelyAndOnlyOnce() {
+        var lines = [Transcript]()
+        let buffer = Utterances(language: .korean, preview: { _ in }) { lines.append($0) }
+        buffer.receive(Transcript(text: "오늘은", endFrame: 6000, isFinal: true))
+        let clause = Transcript(text: "예산을 검토하고", startFrame: 6000, endFrame: 44000,
+                                isFinal: true, endsClause: true)
+        buffer.receive(clause)
+        buffer.receive(clause)
+        #expect(lines.map(\.text) == ["오늘은 예산을 검토하고"])
+        buffer.receive(Transcript(text: "다음 단계는", startFrame: 44000, endFrame: 60000, isFinal: false))
+        buffer.receive(Transcript(text: "계획을 정하겠습니다.", startFrame: 44000, endFrame: 90000, isFinal: true))
+        #expect(lines.map(\.text) == ["오늘은 예산을 검토하고", "계획을 정하겠습니다."])
+        #expect(lines.map(\.startFrame) == [0, 44000])
+        #expect(lines.map(\.endFrame) == [44000, 90000])
+    }
+
+    @Test func aPeriodAfterAModifierDoesNotSeparateItFromTheNextWords() {
+        var lines = [String]()
+        let buffer = Utterances(language: .korean, preview: { _ in }) { lines.append($0.text) }
+        buffer.receive(Transcript(text: "오늘 참석하신.", endFrame: 30000, isFinal: true))
+        #expect(lines.isEmpty)
+        buffer.receive(Transcript(text: "분들의 의견을 모으겠습니다.", startFrame: 30000, endFrame: 72000, isFinal: true))
+        #expect(lines == ["오늘 참석하신 분들의 의견을 모으겠습니다."])
+    }
+
+    @Test func aPeriodAfterAnObjectOrReportedSpeechStillNeedsThePredicate() {
+        var lines = [String]()
+        let buffer = Utterances(language: .korean, preview: { _ in }) { lines.append($0.text) }
+        buffer.receive(Transcript(text: "새로 준비한 자료를.", endFrame: 32000, isFinal: true))
+        buffer.receive(Transcript(text: "전달하겠다고.", startFrame: 32000, endFrame: 50000, isFinal: true))
+        #expect(lines.isEmpty)
+        buffer.receive(Transcript(text: "말한 적은 없습니다.", startFrame: 50000, endFrame: 82000, isFinal: true))
+        #expect(lines == ["새로 준비한 자료를 전달하겠다고 말한 적은 없습니다."])
+    }
+
+    @Test func aContinuingDraftKeepsTheFinalFragmentWithItsPredicate() async throws {
+        var lines = [String]()
+        let buffer = Utterances(language: .korean, preview: { _ in }) { lines.append($0.text) }
+        buffer.receive(Transcript(text: "회의에 참석하신", endFrame: 32000, isFinal: true))
+        var text = ""
+        var end: Int64 = 32000
+        for word in ["분들의", " 의견을", " 정리해서", " 내일까지", " 보내"] {
+            try await Task.sleep(for: .milliseconds(650))
+            text += word
+            end += 10400
+            buffer.receive(Transcript(text: text, startFrame: 32000, endFrame: end, isFinal: false))
+        }
+        #expect(lines.isEmpty)
+        buffer.receive(Transcript(text: text + "겠습니다.", startFrame: 32000, endFrame: end + 6000, isFinal: true))
+        #expect(lines == ["회의에 참석하신 분들의 의견을 정리해서 내일까지 보내겠습니다."])
     }
 
     @Test func stoppingBeforeRecognizerShutdownCancelsThePendingConfirmation() async throws {
@@ -226,26 +280,25 @@ struct InterpreterTests {
 }
 
 struct PauseTests {
-    @Test func longKoreanSpeechTakesTheNextBriefPauseOrRequestsAFinalWithoutOne() {
+    @Test func longKoreanSpeechDoesNotCutAtABreathOrInTheMiddleOfAWord() {
         var detector = PauseDetector(language: .korean)
         let quiet = [Int16](repeating: 0, count: blockSize)
         let speech = [Int16](repeating: 2_500, count: blockSize)
         let first = Array(repeating: speech, count: 100) + Array(repeating: quiet, count: 6)
         let next = Array(repeating: speech, count: 60) + Array(repeating: quiet, count: 5)
-        let blocks = first + next + Array(repeating: speech, count: 210)
+        let blocks = first + next + Array(repeating: speech, count: 210) + Array(repeating: quiet, count: 25)
         let boundaries = blocks.indices.filter { detector.observe(blocks[$0]) }
-        #expect(boundaries == [170, 370])
+        #expect(boundaries == [blocks.count - 1])
     }
 
-    @Test func idleTimeAndIndependentlyFinalizedSpeechDoNotShortenTheNextPhrase() {
+    @Test func idleTimeDoesNotShortenTheNextPhrase() {
         var detector = PauseDetector(language: .korean)
         let quiet = [Int16](repeating: 0, count: blockSize)
         let speech = [Int16](repeating: 2_500, count: blockSize)
         let first = Array(repeating: quiet, count: 250) + Array(repeating: speech, count: 175)
         let next = Array(repeating: speech, count: 50) + Array(repeating: quiet, count: 25)
         let before = first.indices.filter { detector.observe(first[$0]) }
-        let end = Int64(first.count * blockSize)
-        let after = next.indices.filter { detector.observe(next[$0], finalFrame: end) }
+        let after = next.indices.filter { detector.observe(next[$0]) }
         #expect(before.isEmpty)
         #expect(after == [next.count - 1])
     }
@@ -260,6 +313,7 @@ struct PauseTests {
         let boundaries = blocks.indices.filter { detector.observe(blocks[$0], endingFrame: end) }
         #expect(boundaries == [19, 59])
         #expect(Utterances.hasKoreanEnding("맞습니다. "))
+        #expect(Utterances.hasKoreanEnding("질문하실 분 계신가요?"))
         #expect(!Utterances.hasKoreanEnding("질문하실."))
     }
 

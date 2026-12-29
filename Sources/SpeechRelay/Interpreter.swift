@@ -10,12 +10,14 @@ struct Transcript: Sendable {
     let startFrame: Int64
     let endFrame: Int64
     let isFinal: Bool
+    let endsClause: Bool
 
-    init(text: String, startFrame: Int64 = 0, endFrame: Int64, isFinal: Bool) {
+    init(text: String, startFrame: Int64 = 0, endFrame: Int64, isFinal: Bool, endsClause: Bool = false) {
         self.text = text
         self.startFrame = startFrame
         self.endFrame = endFrame
         self.isFinal = isFinal
+        self.endsClause = endsClause
     }
 }
 

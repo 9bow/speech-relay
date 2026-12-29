@@ -9,7 +9,6 @@ final class Utterances {
     private var lastEnd: Int64 = -1
     private var pending: Transcript?
     private var draft = ""
-    private var deadline: ContinuousClock.Instant?
     private var timer: Task<Void, Never>?
 
     init(language: Language, preview: @escaping (String) -> Void, confirm: @escaping (Transcript) -> Void) {
@@ -37,19 +36,16 @@ final class Utterances {
             draft = text
         }
         guard let pending else { return preview(draft) }
-        if language != .korean || Self.isComplete(pending.text)
-            || pending.endFrame - pending.startFrame >= 6 * inputRate {
+        if language != .korean || Self.isComplete(pending.text) || (result.isFinal && result.endsClause) {
             flush()
             return
         }
         preview(joined(draft, start: result.startFrame))
-        // A new partial signals continuation. Never enqueue it, even on timeout.
-        let now = ContinuousClock.now
-        let limit = deadline ?? now + .seconds(3)
-        deadline = limit
+        // An advancing draft means the speaker is still finishing the sentence.
+        // Only release a stranded final after recognition updates go quiet.
         timer?.cancel()
         timer = Task { [weak self] in
-            try? await Task.sleep(until: min(limit, now + .milliseconds(1200)), clock: .continuous)
+            try? await Task.sleep(for: .milliseconds(1200))
             if !Task.isCancelled { self?.flush() }
         }
     }
@@ -60,18 +56,27 @@ final class Utterances {
         let suffix = text.trimmingCharacters(in: .punctuationCharacters)
         let attached = suffix.isEmpty || (start <= pending.endFrame
             && ["합니다", "했습니다", "입니다", "습니다"].contains(suffix))
-        return pending.text + (attached ? "" : " ") + text
+        // Speech may have added a period to a dependent fragment.
+        let stem = pending.text.hasSuffix(".") ? String(pending.text.dropLast()) : pending.text
+        return stem + (attached ? "" : " ") + text
     }
 
     private static func isComplete(_ text: String) -> Bool {
-        if let last = text.last, ".!?".contains(last) { return true }
+        if text.hasSuffix(".") {
+            let stem = text.dropLast()
+            return !["을", "를", "하신", "하실", "하는", "있는", "하고", "하지", "다고", "라고",
+                     "하면", "라면", "한 다음", "한 뒤", "할 수"]
+                .contains(where: stem.hasSuffix)
+        }
+        if let last = text.last, "!?".contains(last) { return true }
         return hasKoreanEnding(text)
     }
 
     nonisolated static func hasKoreanEnding(_ value: String) -> Bool {
         let text = value.trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.whitespacesAndNewlines))
         if ["네", "예", "아니요"].contains(text) { return true }
-        return ["니다", "니까요", "나요", "세요", "어요", "아요", "해요", "예요", "에요", "네요", "죠", "까요"]
+        return ["니다", "니까요", "나요", "신가요", "인가요", "습니까", "합니까", "세요", "어요", "아요",
+                "해요", "예요", "에요", "네요", "군요", "죠", "까요", "게요"]
             .contains { text.hasSuffix($0) }
     }
 
@@ -86,6 +91,5 @@ final class Utterances {
         timer?.cancel()
         timer = nil
         pending = nil
-        deadline = nil
     }
 }
