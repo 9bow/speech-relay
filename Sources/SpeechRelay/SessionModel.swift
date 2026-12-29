@@ -1,0 +1,307 @@
+import AVFoundation
+import Observation
+import Translation
+
+@MainActor @Observable
+final class SessionModel {
+    enum Mode { case example, voiceTest, meeting, meetingExample }
+    enum Phase { case idle, preparing, testing, preview, live, sendingExample, installing, saving }
+
+    struct Line: Identifiable {
+        let id = UUID()
+        let original: String
+        var translation: String?
+    }
+
+    var source = Language.korean
+    var target = Language.english
+    var microphoneID = ""
+    var cableID = ""
+    private(set) var virtualMic: VirtualMicrophone?
+    private(set) var micInUse = false
+    private(set) var devices = AudioDevices.scan()
+    private(set) var phase = Phase.idle
+    private(set) var lines: [Line] = []
+    private(set) var draft = ""
+    private(set) var latency: Int?
+    private(set) var message: String?
+    private(set) var installation: TranslationSession.Configuration?
+    private(set) var needsPack = false
+    private(set) var recordingFolder: URL?
+    private(set) var lastReview: URL?
+    private let defaults: UserDefaults
+    private(set) var voices: [String: String]
+
+    var voiceID: String { voices[target.rawValue] ?? "" }
+
+    func applySettings(voiceID: String, recordingFolder: URL?) {
+        guard !active else { return }
+        voices[target.rawValue] = voiceID.isEmpty ? nil : voiceID
+        defaults.set(voices, forKey: "voices")
+        self.recordingFolder = recordingFolder
+        message = nil
+    }
+
+    private let microphone = Microphone()
+    private var interpreter: Interpreter?
+    private var recording: SessionRecording?
+    private(set) var saving: Task<URL?, Error>?
+    private var task: Task<Void, Never>?
+    private var activeDevices: [AudioDevice] = []
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        voices = defaults.dictionary(forKey: "voices") as? [String: String] ?? [:]
+        refresh()
+    }
+
+    func recoverMicrophone() {
+        do { try VirtualMicrophone.recover(defaults: defaults) }
+        catch { message = error.localizedDescription }
+    }
+
+    func enableMicrophone() {
+        guard !active, virtualMic == nil, cableID.isEmpty else { return }
+        do {
+            guard AudioDevices.scan().preview != nil else { throw RelayError.physicalOutput }
+            virtualMic = try VirtualMicrophone(defaults: defaults)
+            message = nil
+            refresh()
+        } catch {
+            message = error.localizedDescription
+        }
+    }
+
+    func disableMicrophone() {
+        guard let virtualMic else { return }
+        stop()
+        do {
+            try virtualMic.close()
+            self.virtualMic = nil
+            micInUse = false
+            message = nil
+        } catch {
+            message = error.localizedDescription
+        }
+    }
+
+    func shutdown() {
+        stop()
+        disableMicrophone()
+    }
+
+    func checkMicrophone() {
+        guard let virtualMic else { return }
+        do {
+            try virtualMic.verify()
+            micInUse = virtualMic.isInUse
+        } catch {
+            disableMicrophone()
+            message = RelayError.deviceChanged.message
+        }
+    }
+
+    var active: Bool { phase != .idle }
+    var routeIssue: String? {
+        if cableID.isEmpty && virtualMic == nil { return "회의에 연결하려면 가상 마이크를 켜세요." }
+        do {
+            _ = try meetingRoute(devices)
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    private func meetingRoute(_ current: AudioDevices) throws -> (input: AudioDevice, output: AudioDevice) {
+        if !cableID.isEmpty && virtualMic == nil {
+            return try current.route(microphone: microphoneID, cable: cableID)
+        }
+        guard virtualMic != nil, cableID.isEmpty else { throw RelayError.deviceChanged }
+        return try current.physicalRoute(microphone: microphoneID)
+    }
+
+    func refresh() {
+        let updated = AudioDevices.scan()
+        if updated != devices { devices = updated }
+        if virtualMic != nil { checkMicrophone() }
+        if activeDevices.contains(where: { !updated.devices.contains($0) }) ||
+            (phase == .live && routeIssue != nil) ||
+            ((phase == .preview || phase == .testing || phase == .sendingExample ||
+              (phase == .live && virtualMic != nil)) && updated.preview != activeDevices.first) {
+            stop()
+            message = RelayError.deviceChanged.message
+        }
+        guard !active else { return }
+        if !devices.microphones.contains(where: { $0.id == microphoneID }) {
+            let preferred = devices.microphones.first { $0.object == devices.defaultInput }
+            microphoneID = (preferred ?? devices.microphones.first)?.id ?? ""
+        }
+        if !devices.cables.contains(where: { $0.id == cableID }) {
+            cableID = ""
+        }
+    }
+
+    func clear() {
+        lines = []
+        draft = ""
+        latency = nil
+        message = nil
+        needsPack = false
+    }
+
+    func start(_ mode: Mode) {
+        guard !active else { return }
+        refresh()
+        clear()
+        let example = mode == .example || mode == .meetingExample
+        let local = mode == .example || mode == .voiceTest
+        guard !local || virtualMic == nil else {
+            message = "이 Mac에서 미리 들으려면 먼저 가상 마이크를 끄세요."
+            return
+        }
+        guard mode != .meetingExample || virtualMic != nil else {
+            message = "예문을 송출하려면 가상 마이크를 켜세요."
+            return
+        }
+        if mode == .meeting, let routeIssue {
+            message = routeIssue
+            return
+        }
+        phase = .preparing
+        task = Task {
+            defer { if !Task.isCancelled { finish() } }
+            do {
+                let translator = try await AppleTranslator(source: source, target: target)
+                try Task.checkCancellation()
+                let recognizer = try await AppleRecognizer(language: source)
+                try Task.checkCancellation()
+                let voice = try AppleVoice(target, identifier: voiceID)
+                let rate = try await voice.warmUp(target.example)
+
+                let makeInput: () throws -> AudioInput
+                let output: AudioDevice
+                if example {
+                    let samples = try await Example.make(source)
+                    try Task.checkCancellation()
+                    guard let speaker = AudioDevices.scan().preview else { throw RelayError.deviceChanged }
+                    activeDevices = [speaker]
+                    output = speaker
+                    makeInput = { Example.stream(samples) }
+                } else {
+                    guard await AVCaptureDevice.requestAccess(for: .audio) else {
+                        throw RelayError("시스템 설정의 개인정보 보호 및 보안에서 마이크 접근을 허용해 주세요.")
+                    }
+                    try Task.checkCancellation()
+                    let current = AudioDevices.scan()
+                    let route = try mode == .voiceTest
+                        ? current.physicalRoute(microphone: microphoneID)
+                        : meetingRoute(current)
+                    activeDevices = [route.output, route.input]
+                    output = route.output
+                    makeInput = { try self.microphone.start(device: route.input) }
+                }
+                let player = try Playback(device: output, rate: rate, virtualMic: virtualMic)
+                let relay = Interpreter(recognizer: recognizer, translator: translator, voice: voice,
+                                        output: player)
+                interpreter = relay
+                if let recordingFolder {
+                    recording = try SessionRecording(
+                        parent: recordingFolder, source: source, target: target,
+                        voice: (AppleVoice.label(voice.voice), voice.voice.identifier), example: example
+                    )
+                    recognizer.recording = recording
+                }
+                let input = try makeInput()
+                phase = switch mode {
+                case .example: .preview
+                case .voiceTest: .testing
+                case .meeting: .live
+                case .meetingExample: .sendingExample
+                }
+                try await relay.run(input, recording: recording) { [weak self] event in self?.receive(event) }
+            } catch {
+                guard !Task.isCancelled else { return }
+                needsPack = error as? RelayError == .translationPack
+                message = error.localizedDescription
+            }
+        }
+    }
+
+    // End local capture before playing the translation so it cannot feed back into recognition.
+    func finishTestInput() {
+        guard phase == .testing else { return }
+        microphone.stop()
+        phase = .preview
+    }
+
+    func stop() {
+        guard phase != .saving else { return }
+        task?.cancel()
+        installation = nil
+        finish()
+    }
+
+    private func finish() {
+        microphone.stop()
+        interpreter?.stop()
+        interpreter = nil
+        activeDevices = []
+        let pendingDraft = draft
+        draft = ""
+        task = nil
+        guard let recording else {
+            phase = .idle
+            return
+        }
+        self.recording = nil
+        phase = .saving
+        let save = recording.finish(draft: pendingDraft)
+        saving = save
+        task = Task {
+            do {
+                if let page = try await save.value { lastReview = page }
+            } catch {
+                message = "녹음을 저장하지 못했습니다. \(error.localizedDescription)"
+            }
+            phase = .idle
+            saving = nil
+            task = nil
+        }
+    }
+
+    private func receive(_ event: RelayEvent) {
+        switch event {
+        case let .preview(text): draft = text
+        case let .confirmed(text):
+            finishTestInput()
+            lines.append(Line(original: text))
+            if lines.count > 50 { lines.removeFirst() }
+        case let .translation(original, text):
+            if let index = lines.firstIndex(where: { $0.original == original && $0.translation == nil }) {
+                lines[index].translation = text
+            }
+        case let .synthesized(milliseconds): latency = milliseconds
+        }
+    }
+
+    func installPack() {
+        guard !active else { return }
+        message = nil
+        phase = .installing
+        let from = source.locale.language
+        let to = target.locale.language
+        if #available(macOS 26.4, *) {
+            installation = .init(source: from, target: to, preferredStrategy: .lowLatency)
+        } else {
+            installation = .init(source: from, target: to)
+        }
+    }
+
+    func packFinished(error: Error?) {
+        guard phase == .installing else { return }
+        installation = nil
+        phase = .idle
+        message = error?.localizedDescription
+        needsPack = error != nil
+    }
+}

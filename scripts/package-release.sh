@@ -1,0 +1,43 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+version="$(plutil -extract CFBundleShortVersionString raw Resources/Info.plist)"
+if [[ -n "${RELEASE_TAG:-}" && "$RELEASE_TAG" != "v$version" ]]; then
+    echo "Expected v$version, got $RELEASE_TAG" >&2
+    exit 1
+fi
+
+scripts/build.sh "$@"
+scripts/build-receiver.sh
+stage="$(mktemp -d /private/tmp/speech-relay-package.XXXXXXXX)"
+trap 'rm -rf "$stage"' EXIT
+cd dist
+
+package_bundle() {
+    local app="$1" name="$2-$version-macos-arm64.zip"
+    local info="$app/Contents/Info.plist" executable key
+    executable="$(plutil -extract CFBundleExecutable raw "$info")"
+    for key in NSMicrophoneUsageDescription NSAudioCaptureUsageDescription; do
+        test -n "$(plutil -extract "$key" raw "$info")"
+    done
+    test "$(plutil -extract CFBundleShortVersionString raw "$info")" = "$version"
+    test "$(lipo -archs "$app/Contents/MacOS/$executable")" = arm64
+    codesign --verify --strict "$app"
+
+    # Only package the signed files, never sessions, examples or Finder metadata.
+    shift 2
+    COPYFILE_DISABLE=1 /usr/bin/zip -q "$stage/$name" "$info" \
+        "$app/Contents/MacOS/$executable" "$app/Contents/_CodeSignature/CodeResources" "$@"
+    unzip -tq "$stage/$name"
+    unzip -q "$stage/$name" -d "$stage/check"
+    test -x "$stage/check/$app/Contents/MacOS/$executable"
+    codesign --verify --strict "$stage/check/$app"
+    mv "$stage/$name" "$name"
+    shasum -a 256 "$name" > "$name.sha256"
+    shasum -a 256 -c "$name.sha256"
+}
+
+test -n "$(plutil -extract NSSpeechRecognitionUsageDescription raw 'Speech Relay.app/Contents/Info.plist')"
+package_bundle 'Speech Relay.app' SpeechRelay 'Speech Relay.app/Contents/Resources/AppIcon.icns'
+package_bundle 'Speech Relay Receiver.app' SpeechRelay-Receiver

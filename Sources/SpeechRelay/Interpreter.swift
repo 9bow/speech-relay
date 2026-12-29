@@ -1,0 +1,145 @@
+import Foundation
+
+// Input is signed 16-bit mono PCM at 16 kHz. Each block owns its samples.
+typealias AudioInput = AsyncThrowingStream<[Int16], Error>
+let inputRate = 16_000
+let blockSize = 640
+
+struct Transcript: Sendable {
+    let text: String
+    let startFrame: Int64
+    let endFrame: Int64
+    let isFinal: Bool
+
+    init(text: String, startFrame: Int64 = 0, endFrame: Int64, isFinal: Bool) {
+        self.text = text
+        self.startFrame = startFrame
+        self.endFrame = endFrame
+        self.isFinal = isFinal
+    }
+}
+
+struct VoiceBlock: Sendable {
+    let samples: [Float]
+    let rate: Double
+}
+
+@MainActor protocol Recognizing {
+    func recognize(_ input: AudioInput, report: @escaping @MainActor (Transcript) -> Void) async throws
+}
+
+@MainActor protocol Translating {
+    func translate(_ text: String) async throws -> String
+}
+
+@MainActor protocol Synthesizing {
+    func synthesize(_ text: String) -> AsyncThrowingStream<VoiceBlock, Error>
+    func stop()
+}
+
+typealias Played = @MainActor @Sendable () -> Void
+
+@MainActor protocol AudioOutput {
+    func enqueue(_ block: VoiceBlock, played: Played?) async throws
+    func drain() async throws
+    func stop()
+}
+
+enum RelayEvent: Equatable {
+    case preview(String)
+    case confirmed(String)
+    case translation(String, String)
+    case synthesized(milliseconds: Int)
+}
+
+@MainActor
+struct Interpreter {
+    let recognizer: any Recognizing
+    let translator: any Translating
+    let voice: any Synthesizing
+    let output: any AudioOutput
+
+    private struct Line {
+        let original: String
+        let confirmedAt: ContinuousClock.Instant
+        let clip: ReviewClip?
+    }
+
+    func run(_ input: AudioInput, recording: SessionRecording? = nil,
+             report: @escaping @MainActor (RelayEvent) -> Void) async throws {
+        // ASR keeps listening while one ordered consumer translates and queues speech.
+        let (lines, sink) = AsyncThrowingStream.makeStream(
+            of: Line.self, bufferingPolicy: .bufferingOldest(4)
+        )
+        let producer = Task {
+            var lastEnd: Int64 = -1
+            do {
+                try await recognizer.recognize(input) { result in
+                    guard !Task.isCancelled, result.endFrame > lastEnd else { return }
+                    let text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard result.isFinal else {
+                        report(.preview(text))
+                        return
+                    }
+                    lastEnd = result.endFrame
+                    report(.preview(""))
+                    guard !text.isEmpty else { return }
+                    report(.confirmed(text))
+                    let line = Line(original: text, confirmedAt: .now, clip: recording?.begin(result))
+                    if case .dropped = sink.yield(line) {
+                        sink.finish(throwing: RelayError.overload)
+                    }
+                }
+                sink.finish()
+            } catch {
+                sink.finish(throwing: error)
+            }
+        }
+        defer { producer.cancel() }
+        try await withTaskCancellationHandler {
+            try await speak(lines, report: report)
+        } onCancel: {
+            producer.cancel()
+        }
+    }
+
+    private func speak(_ lines: AsyncThrowingStream<Line, Error>,
+                       report: @MainActor (RelayEvent) -> Void) async throws {
+        var hasSpeech = false
+        for try await line in lines {
+            try Task.checkCancellation()
+            guard line.confirmedAt.duration(to: .now) < .seconds(8) else { throw RelayError.overload }
+            let text = try await translator.translate(line.original).trimmingCharacters(in: .whitespacesAndNewlines)
+            try Task.checkCancellation()
+            guard !text.isEmpty else { throw RelayError("번역된 내용이 없습니다.") }
+            line.clip?.translation = text
+            report(.translation(line.original, text))
+
+            var first = true
+            for try await block in voice.synthesize(text) {
+                try Task.checkCancellation()
+                guard !block.samples.isEmpty else { continue }
+                try await output.enqueue(block, played: line.clip?.receipt(for: block))
+                try Task.checkCancellation()
+                if first {
+                    first = false
+                    let ms = Int((line.confirmedAt.duration(to: .now) / .milliseconds(1)).rounded())
+                    line.clip?.latency = ms
+                    report(.synthesized(milliseconds: ms))
+                }
+            }
+            try Task.checkCancellation()
+            guard !first else { throw RelayError.noVoice }
+            line.clip?.synthesisEnded()
+            hasSpeech = true
+        }
+        try Task.checkCancellation()
+        guard hasSpeech else { throw RelayError.noSpeech }
+        try await output.drain()
+    }
+
+    func stop() {
+        voice.stop()
+        output.stop()
+    }
+}

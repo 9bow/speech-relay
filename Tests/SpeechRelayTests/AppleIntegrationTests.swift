@@ -1,0 +1,126 @@
+import Foundation
+import Testing
+@testable import SpeechRelay
+
+@Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["RELAY_INTEGRATION"] == "1"))
+@MainActor
+struct AppleIntegrationTests {
+    @Test(.timeLimit(.minutes(1)), arguments: [Language.korean, .english])
+    func translatedSpeechRoundTrip(source: Language) async throws {
+        let target: Language = source == .korean ? .english : .korean
+        let input = try await Example.make(source)
+        let output = RecordedOutput()
+        let voice = try AppleVoice(target)
+        let recording = try SessionRecording(parent: URL(filePath: "/tmp"), source: source, target: target,
+                                             voice: (voice.voice.name, voice.voice.identifier), example: true)
+        defer { try? FileManager.default.removeItem(at: recording.folder) }
+        let recognizer = try await AppleRecognizer(language: source)
+        recognizer.recording = recording
+        let relay = try await Interpreter(recognizer: recognizer,
+                                          translator: AppleTranslator(source: source, target: target),
+                                          voice: voice, output: output)
+        defer { relay.stop() }
+        _ = try await voice.warmUp(target.example)
+        let start = ContinuousClock.now
+        var original = ""
+        var translation = ""
+        var synthesized = 0
+        try await relay.run(Example.stream(input), recording: recording) { event in
+            if case .preview = event { return }
+            print(start.duration(to: .now), event)
+            switch event {
+            case let .confirmed(text): original += text
+            case let .translation(_, text): translation += text
+            case .synthesized: synthesized += 1
+            default: break
+            }
+        }
+        let keyword = target == .english ? "meeting" : "회의"
+        #expect(original.lowercased().contains(source == .korean ? "회의" : "meeting"))
+        #expect(translation.lowercased().contains(keyword))
+        #expect(synthesized >= 1)
+        #expect(output.drained)
+        #expect(output.samples.contains { abs($0) > 0.05 })
+
+        let page = try await recording.finish().value
+        #expect(page != nil)
+        let data = input + [Int16](repeating: 0, count: inputRate)
+        var savedOutput = [Float]()
+        for number in 1...max(1, synthesized) {
+            let entry = try loadRecord(number, in: recording.folder)
+            #expect(entry.complete)
+            #expect(entry.example)
+            #expect(entry.voiceID == voice.voice.identifier)
+            let sourceFile = try #require(entry.inputFile)
+            let targetFile = try #require(entry.outputFile)
+            let waveform = try samples(sourceFile, in: recording.folder)
+            let reference = Array(data[Int(entry.startFrame)..<Int(entry.endFrame)])
+            let originalMatches = waveform.map { Int16(($0 * 32768).rounded()) } == reference
+            #expect(originalMatches, "Input frames: \(waveform.count) of \(reference.count)")
+            savedOutput += try samples(targetFile, in: recording.folder)
+        }
+        let outputMatches = savedOutput == output.samples
+        let mismatch = zip(savedOutput, output.samples).enumerated().first { $0.element.0 != $0.element.1 }
+        #expect(outputMatches, "Output frames: \(savedOutput.count) of \(output.samples.count), mismatch \(String(describing: mismatch))")
+
+        // Transcribe the saved output PCM.
+        let decoder = try await AppleRecognizer(language: target)
+        let result = try Example.resample(savedOutput, rate: output.rate)
+        var heard = ""
+        try await decoder.recognize(Example.stream(result)) { if $0.isFinal { heard += $0.text } }
+        print(target.rawValue, "audio decoded", heard)
+        #expect(heard.lowercased().contains(keyword))
+    }
+
+    @Test func chooseAnotherVoiceAndRejectWrongLanguage() async throws {
+        let english = try AppleVoice(.english)
+        let alternate = try #require(AppleVoice.choices(for: .english).first {
+            $0.identifier != english.voice.identifier
+        })
+        let chosen = try AppleVoice(.english, identifier: alternate.identifier)
+        #expect(chosen.voice.identifier == alternate.identifier)
+        #expect(throws: RelayError.self) { try AppleVoice(.korean, identifier: alternate.identifier) }
+        var sound = [Float]()
+        for try await block in chosen.synthesize(Language.english.example) { sound += block.samples }
+        #expect(sound.contains { abs($0) > 0.05 })
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func repeatSpeechWithBackgroundNoise() async throws {
+        let phrase = try await Example.make(.korean)
+        let silence = [Int16](repeating: 0, count: inputRate)
+        var seed: UInt32 = 0
+        let samples = (phrase + silence + phrase + silence).map { sample -> Int16 in
+            seed = seed &* 1664525 &+ 1013904223
+            return Int16(clamping: Int(sample) + Int(seed % 1001) - 500)
+        }
+        let recognizer = try await AppleRecognizer(language: .korean)
+        let start = ContinuousClock.now
+        var confirmations = [Duration]()
+        try await recognizer.recognize(Example.stream(samples)) { result in
+            if result.isFinal && result.text.contains("회의") {
+                confirmations.append(start.duration(to: .now))
+            }
+        }
+        print("Two utterances confirmed at", confirmations)
+        #expect(confirmations.count == 2)
+        let first = try #require(confirmations.first)
+        #expect(first < .seconds(Double(samples.count) / Double(inputRate)))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func playSilenceThroughSelectedPhysicalDevice() async throws {
+        let devices = AudioDevices.scan()
+        let speaker = try #require(devices.preview)
+        let player = try Playback(device: speaker, rate: 22_050)
+        defer { player.stop() }
+        let silence = VoiceBlock(samples: [Float](repeating: 0, count: 256), rate: 22_050)
+        var completed = 0
+        for _ in 0..<48 { try await player.enqueue(silence) { completed += 1 } }
+        try await player.drain()
+        #expect(completed == 48)
+        player.stop()
+        await #expect(throws: RelayError.deviceChanged) { try await player.enqueue(silence) }
+        #expect(AudioDevices.scan().defaultOutput == devices.defaultOutput)
+    }
+}

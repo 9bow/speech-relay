@@ -1,0 +1,383 @@
+import SwiftUI
+import Translation
+
+@main
+struct SpeechRelayApp: App {
+    @NSApplicationDelegateAdaptor(RelayDelegate.self) private var delegate
+
+    var body: some Scene {
+        Window("Speech Relay", id: "main") {
+            RelayView(model: delegate.model)
+        }
+        .defaultSize(width: 748, height: 604)
+        .windowResizability(.contentMinSize)
+        .windowStyle(.hiddenTitleBar)
+    }
+}
+
+@MainActor
+final class RelayDelegate: NSObject, NSApplicationDelegate {
+    let model = SessionModel()
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        model.recoverMicrophone()
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        model.shutdown()
+        guard let writing = model.saving else { return .terminateNow }
+        // AppKit runs only the modal panel loop while a quit request is pending.
+        Task.detached {
+            _ = await writing.result
+            RunLoop.main.perform(inModes: [.modalPanel]) {
+                MainActor.assumeIsolated { NSApp.reply(toApplicationShouldTerminate: true) }
+            }
+        }
+        return .terminateLater
+    }
+}
+
+struct RelayView: View {
+    @Bindable var model: SessionModel
+    @State private var showingSetup = false
+    @State private var showingSettings = false
+    @Environment(\.colorScheme) private var scheme
+    private var accent: Color {
+        scheme == .dark ? Color(red: 0.32, green: 0.85, blue: 0.74) : Color(red: 0.0, green: 0.42, blue: 0.37)
+    }
+
+    var body: some View {
+        VStack(spacing: 18) {
+            header
+            routing
+            transcript
+            controls
+        }
+        .padding(.horizontal, 26)
+        .padding(.top, 10)
+        .padding(.bottom, 24)
+        .frame(minWidth: 650, minHeight: 550)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .sheet(isPresented: $showingSettings) { SettingsView(model: model) }
+        .onDisappear { model.shutdown() }
+        .task(id: model.virtualMic?.device) {
+            while !Task.isCancelled, model.virtualMic != nil {
+                model.checkMicrophone()
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+        }
+        .task {
+            for await _ in AudioDevices.changes() { model.refresh() }
+        }
+        .translationTask(model.installation) { @Sendable session in
+            do {
+                try await session.prepareTranslation()
+                if !Task.isCancelled { await model.packFinished(error: nil) }
+            } catch {
+                if !Task.isCancelled { await model.packFinished(error: error) }
+            }
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "waveform")
+                .font(.system(size: 21, weight: .medium))
+                .foregroundStyle(.white)
+                .frame(width: 40, height: 40)
+                .background(.linearGradient(colors: [Color(red: 0, green: 0.63, blue: 0.51),
+                                                     Color(red: 0, green: 0.31, blue: 0.35)],
+                                            startPoint: .topLeading, endPoint: .bottomTrailing),
+                            in: RoundedRectangle(cornerRadius: 12))
+            Text("Speech Relay").font(.system(size: 23, weight: .semibold))
+            Spacer()
+            Label("기기 내 처리", systemImage: "lock.fill")
+                .font(.callout).foregroundStyle(.secondary)
+                .help("인식, 번역, 음성 합성은 이 Mac에서 처리합니다. 처음 사용할 때 언어 모델을 다운로드할 수 있습니다.")
+            Divider().frame(height: 14)
+            Button {
+                showingSetup.toggle()
+            } label: {
+                Label("회의 연결 방법", systemImage: "questionmark.circle")
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(accent)
+            .popover(isPresented: $showingSetup) { setup }
+            Button("설정", systemImage: "gearshape") { showingSettings = true }
+                .keyboardShortcut(",", modifiers: .command)
+                .disabled(model.active)
+                .help("목소리 및 녹음 설정")
+        }
+    }
+
+    private var routing: some View {
+        VStack(spacing: 14) {
+            HStack(spacing: 18) {
+                languageMenu(title: "내가 말할 언어", language: $model.source, other: $model.target)
+                Button {
+                    (model.source, model.target) = (model.target, model.source)
+                    model.clear()
+                } label: {
+                    Image(systemName: "arrow.left.arrow.right").frame(width: 30, height: 30)
+                }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.circle)
+                .help("입력 언어와 출력 언어 바꾸기")
+                .accessibilityLabel("언어 바꾸기")
+                languageMenu(title: "상대방이 들을 언어", language: $model.target, other: $model.source)
+            }
+            Divider()
+            HStack(spacing: 18) {
+                deviceMenu(title: "마이크 입력", icon: "mic", items: model.devices.microphones,
+                           selection: $model.microphoneID, empty: "마이크 없음")
+                Image(systemName: "arrow.right").foregroundStyle(.tertiary).frame(width: 36)
+                meetingOutput
+            }
+        }
+        .padding(.horizontal, 21).padding(.vertical, 17)
+        .background(.background, in: RoundedRectangle(cornerRadius: 18))
+        .overlay(RoundedRectangle(cornerRadius: 18).stroke(.quaternary))
+        .disabled(model.active)
+    }
+
+    private var meetingOutput: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                Label("회의용 마이크", systemImage: "mic.badge.plus").font(.callout).foregroundStyle(.secondary)
+                if model.virtualMic != nil {
+                    Spacer()
+                    Text(model.micInUse ? "다른 앱에서 사용 중" : "연결 대기")
+                        .font(.callout).foregroundStyle(accent)
+                }
+            }
+            HStack {
+                if model.devices.cables.isEmpty || model.virtualMic != nil {
+                    Text(VirtualMicrophone.name).fontWeight(.medium)
+                } else {
+                    Picker("회의용 마이크", selection: $model.cableID) {
+                        Text(VirtualMicrophone.name).tag("")
+                        ForEach(model.devices.cables) { device in Text(device.name).tag(device.id) }
+                    }
+                    .labelsHidden()
+                }
+                Spacer()
+                if model.virtualMic != nil {
+                    Button("끄기", action: model.disableMicrophone)
+                        .help("회의 앱이 실제 마이크로 전환할 수 있습니다. 회의 앱을 먼저 음소거하세요.")
+                } else if model.cableID.isEmpty {
+                    Button("켜기", action: model.enableMicrophone)
+                        .help("다른 앱에서 선택할 수 있는 Speech Relay Mic을 만듭니다.")
+                }
+            }
+            .frame(height: 24)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func languageMenu(title: String, language: Binding<Language>, other: Binding<Language>) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.callout).foregroundStyle(.secondary)
+            Menu {
+                ForEach(Language.allCases) { choice in
+                    Button {
+                        if choice == other.wrappedValue { other.wrappedValue = language.wrappedValue }
+                        language.wrappedValue = choice
+                        model.clear()
+                    } label: {
+                        if choice == language.wrappedValue { Label(choice.name, systemImage: "checkmark") }
+                        else { Text(choice.name) }
+                    }
+                }
+            } label: {
+                HStack {
+                    Text(language.wrappedValue.name).font(.system(size: 23, weight: .semibold))
+                    Image(systemName: "chevron.down").foregroundStyle(.secondary)
+                    Spacer()
+                }
+                .contentShape(Rectangle())
+            }
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+            .accessibilityLabel(title)
+            .accessibilityValue(language.wrappedValue.name)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func deviceMenu(title: String, icon: String, items: [AudioDevice],
+                            selection: Binding<String>, empty: String) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Label(title, systemImage: icon).font(.callout).foregroundStyle(.secondary)
+            if items.isEmpty {
+                Text(empty).foregroundStyle(.secondary).frame(height: 24)
+            } else {
+                Picker(title, selection: selection) {
+                    if selection.wrappedValue.isEmpty { Text("장치 선택").tag("") }
+                    ForEach(items) { device in Text(device.name).tag(device.id) }
+                }
+                .labelsHidden()
+                .frame(height: 24)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var transcript: some View {
+        VStack(spacing: 10) {
+            HStack {
+                Text("받아쓰기와 번역").font(.headline)
+                if model.recordingFolder != nil {
+                    let isRecording = model.phase == .live || model.phase == .preview ||
+                        model.phase == .testing || model.phase == .sendingExample
+                    Label(isRecording ? "녹음 중" : "녹음 켜짐", systemImage: "record.circle")
+                        .font(.callout).foregroundStyle(.red)
+                }
+                Spacer()
+                if let ms = model.latency {
+                    Text("확정 후 합성 \(ms) ms").monospacedDigit()
+                        .help("문장을 확정한 시점부터 첫 음성 버퍼를 출력 대기열에 넣기까지 걸린 시간입니다.")
+                }
+                if let page = model.lastReview, !model.active {
+                    Button("최근 녹음", systemImage: "play.rectangle") {
+                        NSWorkspace.shared.open(page)
+                    }
+                    .buttonStyle(.plain).foregroundStyle(accent)
+                    Button("폴더 열기", systemImage: "folder") {
+                        NSWorkspace.shared.activateFileViewerSelecting([page])
+                    }
+                    .labelStyle(.iconOnly).buttonStyle(.plain).help("녹음 폴더 열기")
+                }
+                if !model.lines.isEmpty && !model.active {
+                    Button("지우기", systemImage: "trash", action: model.clear).buttonStyle(.plain)
+                }
+            }
+            .foregroundStyle(.secondary)
+            Group {
+                if model.lines.isEmpty && model.draft.isEmpty {
+                    emptyState
+                } else {
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 14) {
+                                ForEach(model.lines) { line in
+                                    VStack(alignment: .leading, spacing: 5) {
+                                        Text(line.original).foregroundStyle(.secondary)
+                                        Text(line.translation ?? (model.active ? "번역 중..." : "송출 중지됨"))
+                                            .font(.system(size: 19, weight: .medium))
+                                    }
+                                }
+                                if !model.draft.isEmpty { Text(model.draft).foregroundStyle(accent) }
+                                Color.clear.frame(height: 1).id("end")
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(18)
+                            .textSelection(.enabled)
+                        }
+                        .onChange(of: model.draft) { proxy.scrollTo("end") }
+                        .onChange(of: model.lines.last?.translation) { proxy.scrollTo("end") }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(.background, in: RoundedRectangle(cornerRadius: 18))
+            .overlay(RoundedRectangle(cornerRadius: 18).stroke(.quaternary))
+        }
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 10) {
+            if model.phase == .testing || model.phase == .live {
+                Image(systemName: "mic.fill").font(.system(size: 28)).foregroundStyle(accent)
+                Text(model.phase == .testing ? "한 문장을 말해 주세요." : "말씀을 듣고 있습니다.")
+            } else if model.active {
+                ProgressView().controlSize(.small)
+                Text(status).foregroundStyle(.secondary)
+            } else {
+                Image(systemName: "waveform").font(.system(size: 28)).foregroundStyle(accent)
+                Text("말하면 여기에 원문과 번역이 표시됩니다.").font(.body.weight(.medium))
+                Text(model.virtualMic == nil ? "마이크 없이도 예문을 미리 들어볼 수 있습니다."
+                     : "Zoom 또는 Meet의 마이크에서 Speech Relay Mic을 선택하세요.").foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var status: String {
+        switch model.phase {
+        case .idle:
+            if let message = model.message { return message }
+            if model.virtualMic != nil {
+                if !model.micInUse { return "회의 앱에서 마이크를 선택하고 오디오 접근을 허용하세요." }
+                return model.routeIssue ?? "예문을 송출하거나 통역을 시작하세요."
+            }
+            return model.routeIssue ?? "회의 앱의 마이크를 위의 번역 음성 출력 장치로 설정하세요."
+        case .preparing: return "언어 모델을 준비하고 있습니다. 처음에는 다운로드가 필요할 수 있습니다."
+        case .installing: return "번역 팩을 준비하고 있습니다."
+        case .saving: return "구간별 녹음을 저장하고 있습니다."
+        case .live, .sendingExample:
+            if model.virtualMic != nil && !model.micInUse {
+                return "수신 앱이 감지되지 않습니다. 회의 앱에서 Speech Relay Mic을 선택하세요."
+            }
+            return model.phase == .live ? "마이크를 듣고 있습니다. 번역 음성만 송출합니다."
+                : "번역한 예문을 회의용 마이크로 송출합니다."
+        case .testing: return "문장이 확정되면 마이크를 닫고 이 Mac에서 번역을 재생합니다."
+        case .preview: return "이 Mac에서만 번역 음성을 미리 듣고 있습니다."
+        }
+    }
+
+    private var controls: some View {
+        HStack(spacing: 12) {
+            Text(status)
+                .font(.callout)
+                .foregroundStyle(model.message != nil ? Color.red :
+                    (model.virtualMic != nil && !model.micInUse ? Color.orange : Color.secondary))
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            if model.phase == .saving {
+                ProgressView().controlSize(.small)
+            } else if model.active {
+                if model.phase == .testing {
+                    Button("말하기 완료", action: model.finishTestInput)
+                }
+                Button("중지", systemImage: "stop.fill", action: model.stop)
+                    .buttonStyle(.borderedProminent).tint(.red)
+                    .keyboardShortcut(.cancelAction)
+            } else if model.needsPack {
+                Button("번역 팩 설치", systemImage: "arrow.down.circle", action: model.installPack)
+                    .buttonStyle(.borderedProminent)
+            } else {
+                if model.virtualMic != nil {
+                    Button("예문 송출", systemImage: "waveform") { model.start(.meetingExample) }
+                        .disabled(model.devices.preview == nil)
+                        .help("번역한 예문이 회의 참가자에게 들릴 수 있습니다. 회의 입장 전에 시험하세요.")
+                } else {
+                    Button("예문 미리 듣기", systemImage: "headphones") { model.start(.example) }
+                        .disabled(model.devices.preview == nil)
+                        .help("예문을 인식하고 번역한 음성을 Mac의 기본 스피커 또는 이어폰으로 재생합니다.")
+                    Button("내 목소리 테스트", systemImage: "waveform") { model.start(.voiceTest) }
+                        .disabled(model.microphoneID.isEmpty || model.devices.preview == nil)
+                        .help("실제 마이크로 한 문장을 말하면 이 Mac의 스피커나 이어폰으로 번역을 재생합니다. 가상 장치는 필요 없습니다.")
+                }
+                Button("통역 시작", systemImage: "mic.fill") { model.start(.meeting) }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Color(red: 0.0, green: 0.45, blue: 0.39))
+                    .disabled(model.routeIssue != nil)
+            }
+        }
+        .controlSize(.large)
+    }
+
+    private var setup: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Zoom과 Google Meet 연결").font(.headline)
+            Text("1. 실제 마이크를 입력으로 선택하고 Speech Relay Mic을 켜세요.")
+            Text("2. Zoom이나 Meet에서 마이크는 Speech Relay Mic으로, 스피커는 이어폰으로 설정하세요.")
+            Text("3. 회의 앱이나 브라우저가 마이크 또는 시스템 오디오 접근을 요청하면 허용하세요.")
+            Text("4. 입장 전에 예문 송출을 눌러 회의 앱의 입력 레벨을 확인한 뒤 통역을 시작하세요.")
+            Divider()
+            Text("중지하면 가상 마이크가 무음으로 유지됩니다. 끄거나 앱을 닫으면 실제 마이크로 전환될 수 있으니 회의 앱에서 먼저 음소거하세요.")
+                .foregroundStyle(.secondary)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(width: 310, alignment: .leading)
+        .padding(22)
+    }
+}

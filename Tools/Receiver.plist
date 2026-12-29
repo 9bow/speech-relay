@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key>
+    <string>app.speechrelay.signalcheck</string>
+    <key>CFBundleExecutable</key>
+    <string>Receiver</string>
+    <key>CFBundleName</key>
+    <string>Speech Relay Receiver</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>26.0</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Speech Relay Mic 가상 마이크에서 입력 신호의 크기만 검사합니다.</string>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>Speech Relay Mic의 합성 음성 신호를 확인합니다. 소리는 저장하거나 재생하지 않습니다.</string>
+</dict>
+</plist>

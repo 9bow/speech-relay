@@ -1,0 +1,75 @@
+name: Build Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Create a GitHub release for the selected version tag
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check release tag
+        if: inputs.publish
+        run: |
+          test "$GITHUB_REF_TYPE" = tag
+          test "$GITHUB_REF_NAME" = "v$(plutil -extract CFBundleShortVersionString raw Resources/Info.plist)"
+      - name: Test
+        run: |
+          xcodebuild -version
+          swift test -c release -Xswiftc -warnings-as-errors
+      - name: Build and verify packages
+        env:
+          RELEASE_TAG: ${{ inputs.publish && github.ref_name || '' }}
+        run: scripts/package-release.sh -Xswiftc -warnings-as-errors
+      - name: Upload ZIPs and checksums
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: speech-relay-${{ github.sha }}
+          path: |
+            dist/SpeechRelay-*-macos-arm64.zip
+            dist/SpeechRelay-*-macos-arm64.zip.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    if: inputs.publish && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify and publish the tested build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh run download "$GITHUB_RUN_ID" -n "speech-relay-$GITHUB_SHA" -D dist
+          package="SpeechRelay-${GITHUB_REF_NAME#v}-macos-arm64.zip"
+          receiver="SpeechRelay-Receiver-${GITHUB_REF_NAME#v}-macos-arm64.zip"
+          (cd dist && sha256sum -c "$package.sha256" "$receiver.sha256")
+          gh release create "$GITHUB_REF_NAME" --verify-tag \
+            --title "Speech Relay ${GITHUB_REF_NAME#v}" \
+            --notes-file "docs/releases/$GITHUB_REF_NAME.md" \
+            "dist/$package" "dist/$package.sha256" "dist/$receiver" "dist/$receiver.sha256"

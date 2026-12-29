@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key>
+    <string>app.speechrelay.mac</string>
+    <key>CFBundleExecutable</key>
+    <string>SpeechRelay</string>
+    <key>CFBundleDisplayName</key>
+    <string>Speech Relay</string>
+    <key>CFBundleName</key>
+    <string>Speech Relay</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>ko</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.1.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>26.0</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>통역이나 내 목소리 테스트를 시작하면 선택한 마이크로 말소리를 받아 번역합니다.</string>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>회의용 마이크를 켜면 이 앱에서 합성한 음성을 Speech Relay Mic으로 보냅니다.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>이 Mac에서 말소리를 받아쓰고 번역 음성을 만듭니다.</string>
+</dict>
+</plist>
