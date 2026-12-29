@@ -24,10 +24,14 @@ enum Example {
               let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity:
                 AVAudioFrameCount(Double(samples.count) * target.sampleRate / rate) + 512)
         else { throw RelayError.audioFormat }
-        let supplied = Atomic(false)
+        // Capture a reference so the converter callback never copies a noncopyable Atomic.
+        final class InputState: Sendable {
+            let supplied = Atomic(false)
+        }
+        let inputState = InputState()
         var error: NSError?
         let status = converter.convert(to: output, error: &error) { _, state in
-            if supplied.exchange(true, ordering: .relaxed) {
+            if inputState.supplied.exchange(true, ordering: .relaxed) {
                 state.pointee = .endOfStream
                 return nil
             }

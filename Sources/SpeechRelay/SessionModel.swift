@@ -199,7 +199,7 @@ final class SessionModel {
             return
         }
         phase = mode == .meetingExample ? .preparingExample : .preparing
-        task = Task {
+        task = Task { [self] in
             defer { if !Task.isCancelled { finish() } }
             do {
                 try Task.checkCancellation()
