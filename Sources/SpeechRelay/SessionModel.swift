@@ -5,7 +5,7 @@ import Translation
 @MainActor @Observable
 final class SessionModel {
     enum Mode { case example, voiceTest, meeting, meetingExample }
-    enum Phase { case idle, preparing, testing, preview, live, sendingExample, installing, saving }
+    enum Phase { case idle, authorizing, preparing, testing, preview, live, sendingExample, installing, saving }
 
     struct Line: Identifiable {
         let id = UUID()
@@ -149,6 +149,24 @@ final class SessionModel {
         needsPack = false
     }
 
+    func authorizeMicrophone(_ status: AVAuthorizationStatus, request: () async -> Bool) async throws {
+        switch status {
+        case .authorized: return
+        case .restricted: throw RelayError("이 Mac에서는 마이크 사용이 제한되어 있습니다.")
+        case .notDetermined:
+            phase = .authorizing
+            let granted = await request()
+            // Closing the session cannot dismiss a permission sheet owned by macOS.
+            try Task.checkCancellation()
+            if granted {
+                phase = .preparing
+                return
+            }
+        default: break
+        }
+        throw RelayError("시스템 설정 > 개인정보 보호 및 보안 > 마이크에서 Speech Relay를 확인하세요.")
+    }
+
     func start(_ mode: Mode) {
         guard !active else { return }
         refresh()
@@ -167,10 +185,20 @@ final class SessionModel {
             message = routeIssue
             return
         }
+        if mode == .voiceTest && microphoneID.isEmpty {
+            message = "마이크를 연결해 주세요."
+            return
+        }
         phase = .preparing
         task = Task {
             defer { if !Task.isCancelled { finish() } }
             do {
+                try Task.checkCancellation()
+                if !example {
+                    try await authorizeMicrophone(AVCaptureDevice.authorizationStatus(for: .audio)) {
+                        await AVCaptureDevice.requestAccess(for: .audio)
+                    }
+                }
                 let translator = try await AppleTranslator(source: source, target: target)
                 try Task.checkCancellation()
                 let recognizer = try await AppleRecognizer(language: source)
@@ -188,9 +216,6 @@ final class SessionModel {
                     output = speaker
                     makeInput = { Example.stream(samples) }
                 } else {
-                    guard await AVCaptureDevice.requestAccess(for: .audio) else {
-                        throw RelayError("시스템 설정의 개인정보 보호 및 보안에서 마이크 접근을 허용해 주세요.")
-                    }
                     try Task.checkCancellation()
                     let current = AudioDevices.scan()
                     let route = try mode == .voiceTest

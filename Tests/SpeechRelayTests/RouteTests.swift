@@ -1,8 +1,57 @@
+import AVFoundation
 import CoreAudio
 import Testing
 @testable import SpeechRelay
 
 struct RouteTests {
+    @Test @MainActor func microphonePermissionOnlyPromptsWhenUndecided() async throws {
+        let model = SessionModel(defaults: MemoryDefaults())
+        var requests = 0
+        for status in [AVAuthorizationStatus.denied, .restricted] {
+            do {
+                try await model.authorizeMicrophone(status) { requests += 1; return true }
+                Issue.record("Unavailable microphone was accepted")
+            } catch is RelayError {}
+        }
+        try await model.authorizeMicrophone(.authorized) { requests += 1; return false }
+        #expect(requests == 0)
+        do {
+            try await model.authorizeMicrophone(.notDetermined) { false }
+            Issue.record("Declined permission was accepted")
+        } catch is RelayError {}
+        try await model.authorizeMicrophone(.notDetermined) {
+            #expect(model.phase == .authorizing)
+            requests += 1
+            return true
+        }
+        #expect(requests == 1)
+        #expect(model.phase == .preparing)
+    }
+
+    @Test @MainActor func stoppingWhileWaitingIgnoresLateAuthorization() async throws {
+        let model = SessionModel(defaults: MemoryDefaults())
+        let (events, signal) = AsyncStream.makeStream(of: Void.self)
+        var reply: CheckedContinuation<Bool, Never>?
+        let pending = Task {
+            try await model.authorizeMicrophone(.notDetermined) {
+                await withCheckedContinuation {
+                    reply = $0
+                    signal.yield()
+                }
+            }
+        }
+        for await _ in events { break }
+        #expect(model.phase == .authorizing)
+        pending.cancel()
+        model.stop()
+        reply?.resume(returning: true)
+        do {
+            try await pending.value
+            Issue.record("Cancelled permission request resumed capture")
+        } catch is CancellationError {}
+        #expect(model.phase == .idle)
+    }
+
     private let mic = AudioDevice(id: "mic", object: 1, name: "Headset", transport: kAudioDeviceTransportTypeUSB,
                                   hasInput: true, hasOutput: true)
     private let cable = AudioDevice(id: "cable", object: 2, name: "BlackHole 2ch",

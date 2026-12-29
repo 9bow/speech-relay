@@ -4,7 +4,7 @@ A one-way, on-device interpreter for meetings on Apple Silicon Macs running macO
 
 ## Try it
 
-Download the main ZIP and matching SHA-256 file from [Releases](https://github.com/9bow/realtime-speech-translator/releases). Check the archive in its download directory with `shasum -a 256 -c SpeechRelay-0.1.0-macos-arm64.zip.sha256`. Unzip it and open **Speech Relay.app**. The separate receiver is optional.
+Download the main ZIP and matching SHA-256 file from [Releases](https://github.com/9bow/realtime-speech-translator/releases). Check the archive in its download directory with `shasum -a 256 -c SpeechRelay-0.1.1-macos-arm64.zip.sha256`. Unzip it and open **Speech Relay.app**. The separate receiver is optional.
 
 Build from source with Xcode 26.4 or newer and the macOS SDK. No package dependencies, API keys or model accounts are required.
 
@@ -18,6 +18,8 @@ The script builds a locally signed app with a microphone usage description. Use 
 Click **예문 미리 듣기** to try the selected language pair without microphone access. Speech Relay synthesizes a source sentence, feeds that audio into the live recognizer at microphone speed and plays the translated result through the Mac's default physical output. This preview does not test the meeting connection. Select physical headphones or speakers as the Mac's output if preview is unavailable.
 
 To evaluate your own voice without a virtual audio device, select a microphone and click **내 목소리 테스트**. Speak one sentence and pause, or click **말하기 완료**. The app closes the microphone on the first confirmed sentence or when you finish manually, then plays the translation locally. **중지** cancels playback and saves any partial recording if enabled. Use **통역 시작** for continuous meeting translation.
+
+If the app is waiting for microphone access and there is no prompt, press **중지** and check **System Settings > Privacy & Security > Microphone** for Speech Relay. A late response cannot start a stopped session. [macOS remembers the microphone decision](https://developer.apple.com/documentation/avfoundation/avcapturedevice/requestaccess(for:completionhandler:)). Neither example button requests access to the physical microphone.
 
 macOS may need to download language assets on first use. Use **번역 팩 설치** if prompted, then start again. Voice availability depends on the voices installed in System Settings. Prepare the pair before joining a call.
 
@@ -56,7 +58,11 @@ The app keeps its player bound to the physical output for clocking. The tap sele
 
 ### Optional independent input meter
 
-The **Speech Relay Receiver** download is a separate diagnostic app. It is not needed for meetings. To build it locally, run `./scripts/build-receiver.sh` and open `dist/Speech Relay Receiver.app`. Turn on Speech Relay Mic in the main app, click **수신 시작** in the receiver and then **예문 송출** in the main app. The receiver measures the peak of the virtual input for up to 20 seconds. It checks the device identity and composition before opening it and never saves or plays the samples. Disconnect it before checking whether Zoom or the browser is reading the device.
+The **Speech Relay Receiver** download is a separate diagnostic app. It is not needed for meetings. To build it locally, run `./scripts/build-receiver.sh` and open `dist/Speech Relay Receiver.app`. It checks the device identity and composition before opening it and never saves or plays the samples.
+
+1. Turn on Speech Relay Mic in the main app. Click **수신 시작** in the receiver.
+2. Wait for **연결됐습니다** and the 20-second countdown. Then click **예문 송출** in the main app. **신호를 수신했습니다** means the receiver observed a signal. Close the receiver before checking whether Zoom or the browser is reading the device.
+3. If the countdown never starts, check **System Settings > Privacy & Security > Screen & System Audio Recording > System Audio Recording Only** for the receiving app. [Reading a Core Audio tap can require system audio access](https://developer.apple.com/documentation/coreaudio/capturing-system-audio-with-core-audio-taps). The meter does not need screen video. You can stop the attempt or close the window. While macOS is still responding to a cancelled connection the receiver blocks duplicate attempts.
 
 ## Runtime design
 
@@ -93,7 +99,7 @@ The public microphone tests create and remove a real temporary device, verify it
 
 The [Build Release workflow](.github/workflows/release.yml) follows the manual build and tag publication model used by [9bow/OST](https://github.com/9bow/OST/blob/main/.github/workflows/release.yml). Run it on a branch with publishing off to test and store a workflow artifact. To publish, update the bundle version in `Resources/Info.plist`, add `docs/releases/v<VERSION>.md`, push a matching version tag, and dispatch **Build Release** on that tag with **publish** enabled. The macOS job runs the default tests, builds both apps, checks signatures after extraction and generates checksums. Only the release job can write repository contents.
 
-To reproduce the package checks locally, run `RELEASE_TAG=v0.1.0 ./scripts/package-release.sh`. The archives contain only the app bundles. Session data, generated examples and local preferences stay outside the archives.
+To reproduce the package checks locally, run `RELEASE_TAG=v0.1.1 ./scripts/package-release.sh`. The archives contain only the app bundles. Session data, generated examples and local preferences stay outside the archives.
 
 ## Adding models
 

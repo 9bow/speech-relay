@@ -285,7 +285,12 @@ struct RelayView: View {
 
     private var emptyState: some View {
         VStack(spacing: 10) {
-            if model.phase == .testing || model.phase == .live {
+            if model.phase == .authorizing {
+                Image(systemName: "mic").font(.system(size: 28)).foregroundStyle(accent)
+                Text("Speech Relay의 마이크 접근 요청을 확인하세요.").fontWeight(.medium)
+                Text("창이 보이지 않으면 중지한 뒤 시스템 설정 > 개인정보 보호 및 보안 > 마이크를 확인하세요.")
+                    .foregroundStyle(.secondary).multilineTextAlignment(.center)
+            } else if model.phase == .testing || model.phase == .live {
                 Image(systemName: "mic.fill").font(.system(size: 28)).foregroundStyle(accent)
                 Text(model.phase == .testing ? "한 문장을 말해 주세요." : "말씀을 듣고 있습니다.")
             } else if model.active {
@@ -309,6 +314,7 @@ struct RelayView: View {
                 return model.routeIssue ?? "예문을 송출하거나 통역을 시작하세요."
             }
             return model.routeIssue ?? "회의 앱의 마이크를 위의 번역 음성 출력 장치로 설정하세요."
+        case .authorizing: return "마이크 권한을 기다리고 있습니다."
         case .preparing: return "언어 모델을 준비하고 있습니다. 처음에는 다운로드가 필요할 수 있습니다."
         case .installing: return "번역 팩을 준비하고 있습니다."
         case .saving: return "구간별 녹음을 저장하고 있습니다."
