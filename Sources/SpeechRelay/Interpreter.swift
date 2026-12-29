@@ -25,6 +25,7 @@ struct VoiceBlock: Sendable {
 }
 
 @MainActor protocol Recognizing {
+    var language: Language { get }
     func recognize(_ input: AudioInput, report: @escaping @MainActor (Transcript) -> Void) async throws
 }
 
@@ -72,24 +73,23 @@ struct Interpreter {
             of: Line.self, bufferingPolicy: .bufferingOldest(4)
         )
         let producer = Task {
-            var lastEnd: Int64 = -1
-            do {
-                try await recognizer.recognize(input) { result in
-                    guard !Task.isCancelled, result.endFrame > lastEnd else { return }
-                    let text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard result.isFinal else {
-                        report(.preview(text))
-                        return
-                    }
-                    lastEnd = result.endFrame
-                    report(.preview(""))
-                    guard !text.isEmpty else { return }
-                    report(.confirmed(text))
-                    let line = Line(original: text, confirmedAt: .now, clip: recording?.begin(result))
-                    if case .dropped = sink.yield(line) {
-                        sink.finish(throwing: RelayError.overload)
-                    }
+            let utterances = Utterances(language: recognizer.language, preview: { report(.preview($0)) }) { result in
+                report(.confirmed(result.text))
+                let line = Line(original: result.text, confirmedAt: .now, clip: recording?.begin(result))
+                if case .dropped = sink.yield(line) {
+                    sink.finish(throwing: RelayError.overload)
                 }
+            }
+            defer { utterances.cancel() }
+            do {
+                try await withTaskCancellationHandler {
+                    try await recognizer.recognize(input, report: utterances.receive)
+                } onCancel: {
+                    // A recognizer may still be closing when the pending timer expires.
+                    Task { @MainActor in utterances.cancel() }
+                }
+                try Task.checkCancellation()
+                utterances.flush()
                 sink.finish()
             } catch {
                 sink.finish(throwing: error)

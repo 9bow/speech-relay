@@ -152,10 +152,28 @@
         statusText.textContent = '브라우저가 녹음을 중단했습니다. 다시 시도하세요.';
       };
       recorder.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
-      recorder.onstop = () => {
+      recorder.onstop = async () => {
         if (!chunks.length) { detail.textContent = '입력 데이터 없음'; return; }
-        player.src = URL.createObjectURL(new Blob(chunks, {type: recorder.mimeType}));
+        const clip = new Blob(chunks, {type: recorder.mimeType});
+        const src = URL.createObjectURL(clip);
+        player.src = src;
         player.hidden = !!active;
+        // Inspect every sample. The live meter can miss short bursts between updates.
+        try {
+          const decoder = new OfflineAudioContext(1, 1, 48000);
+          const decoded = await decoder.decodeAudioData(await clip.arrayBuffer());
+          if (player.src !== src) return;
+          let max = 0;
+          for (let i = 0; i < decoded.numberOfChannels; i++) {
+            for (const sample of decoded.getChannelData(i)) max = Math.max(max, Math.abs(sample));
+          }
+          const db = 20 * Math.log10(max);
+          detail.textContent += db <= -72
+            ? ' / 클립 전체가 -72 dBFS 이하입니다. 예문을 보냈다면 시스템 오디오 권한을 확인하고 다른 브라우저에서도 시험하세요.'
+            : ' / 클립 최대 ' + db.toFixed(1) + ' dBFS';
+        } catch {
+          if (player.src === src) detail.textContent += ' / 클립 분석 불가';
+        }
       };
       recorder.start();
       const started = performance.now();
@@ -170,7 +188,8 @@
         meter.value = 20 * Math.log10(Math.max(value, 0.00001));
         peak = Math.max(peak, meter.value);
         detail.textContent = (peak <= -72 ? '최대 -72 dBFS 이하' : '최대 ' + peak.toFixed(1) + ' dBFS')
-          + ' / 반향 ' + flags[0] + ', 잡음 ' + flags[1] + ', 자동 음량 ' + flags[2];
+          + ' / 반향 ' + flags[0] + ', 잡음 ' + flags[1] + ', 자동 음량 ' + flags[2]
+          + ' / 입력 트랙 ' + (settings.sampleRate ?? '?') + ' Hz';
         statusText.textContent = '지금 앱에서 예문 송출을 누르세요. 남은 시간 ' +
           Math.max(0, 15 - Math.floor((performance.now() - started) / 1000)) + '초';
       };

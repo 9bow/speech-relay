@@ -6,8 +6,13 @@ struct PauseDetector {
     private var speech = 0
     private var silence = 0
     private var noiseLevel = 180.0
+    private var frames: Int64 = 0
+    private var speechStart: Int64 = 0
+    private let language: Language
 
-    mutating func observe(_ samples: [Int16]) -> Bool {
+    init(language: Language) { self.language = language }
+
+    mutating func observe(_ samples: [Int16], endingFrame: Int64 = -1, finalFrame: Int64 = 0) -> Bool {
         guard !samples.isEmpty else { return false }
         let power = samples.reduce(0.0) { $0 + Double($1) * Double($1) } / Double(samples.count)
         let level = power.squareRoot()
@@ -15,29 +20,41 @@ struct PauseDetector {
         let rise = exp(Double(samples.count) / Double(inputRate))
         noiseLevel = min(max(75, level), noiseLevel * rise, 650)
         if level > noiseLevel * 2 {
+            if speech == 0 { speechStart = frames }
             speech += samples.count
             silence = 0
         } else {
             silence += samples.count
-            if silence >= inputRate * 400 / 1000 {
-                let shouldFlush = speech >= inputRate * 80 / 1000
-                speech = 0
-                silence = 0
-                return shouldFlush
-            }
         }
-        return false
+        frames += Int64(samples.count)
+        guard speech > 0 else { return false }
+        var quietFrames = inputRate * 400 / 1000
+        if language == .korean {
+            // Only trust a draft ending that covers the latest speech. During a long
+            // turn take a shorter break, then request a final even without a break.
+            let span = frames - max(speechStart, finalFrame)
+            if span >= 8 * inputRate { quietFrames = 0 }
+            else if span >= 6 * inputRate { quietFrames = inputRate / 5 }
+            else if endingFrame < frames - Int64(silence) { quietFrames = inputRate }
+        }
+        guard silence >= quietFrames else { return false }
+        let shouldFlush = speech >= inputRate * 80 / 1000
+        speech = 0
+        silence = 0
+        return shouldFlush
     }
 }
 
 @MainActor
 final class AppleRecognizer: Recognizing {
+    let language: Language
     private let transcriber: SpeechTranscriber
     private let analyzer: SpeechAnalyzer
     private let format: AVAudioFormat
     weak var recording: SessionRecording?
 
     init(language: Language) async throws {
+        self.language = language
         guard SpeechTranscriber.isAvailable,
               let locale = await SpeechTranscriber.supportedLocale(equivalentTo: language.locale) else {
             throw RelayError("이 Mac에서 선택한 언어로 받아쓰기를 사용할 수 없습니다.")
@@ -67,9 +84,11 @@ final class AppleRecognizer: Recognizing {
                 try? await analyzer.finalize(through: nil)
             }
         }
+        var endingFrame: Int64 = -1
+        var finalFrame: Int64 = 0
         let feed = Task {
             do {
-                var detector = PauseDetector()
+                var detector = PauseDetector(language: language)
                 for try await samples in input {
                     try Task.checkCancellation()
                     guard !samples.isEmpty else { continue }
@@ -80,7 +99,7 @@ final class AppleRecognizer: Recognizing {
                     channel.update(from: samples, count: samples.count)
                     recording?.appendInput(samples)
                     if case .dropped = sink.yield(AnalyzerInput(buffer: pcm)) { throw RelayError.overload }
-                    if detector.observe(samples) { pause.yield(()) }
+                    if detector.observe(samples, endingFrame: endingFrame, finalFrame: finalFrame) { pause.yield(()) }
                 }
                 pause.finish()
                 sink.finish()
@@ -104,12 +123,18 @@ final class AppleRecognizer: Recognizing {
                 let start = result.range.start.seconds
                 let end = result.range.end.seconds
                 guard start.isFinite, end.isFinite else { continue }
-                report(Transcript(
+                let transcript = Transcript(
                     text: String(result.text.characters),
                     startFrame: Int64((start * Double(inputRate)).rounded()),
                     endFrame: Int64((end * Double(inputRate)).rounded()),
                     isFinal: result.isFinal
-                ))
+                )
+                if language == .korean {
+                    if result.isFinal { finalFrame = transcript.endFrame }
+                    endingFrame = !result.isFinal && Utterances.hasKoreanEnding(transcript.text)
+                        ? transcript.endFrame : -1
+                }
+                report(transcript)
             }
             try await feed.value
         } onCancel: {

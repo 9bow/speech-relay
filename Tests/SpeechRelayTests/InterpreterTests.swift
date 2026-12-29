@@ -5,9 +5,12 @@ import Testing
 @MainActor
 private struct Script: Recognizing {
     let results: [Transcript]
+    var language: Language = .english
+    var beforeReturn: (() async -> Void)?
 
     func recognize(_ input: AudioInput, report: @escaping @MainActor (Transcript) -> Void) async throws {
         for result in results { report(result) }
+        await beforeReturn?()
     }
 }
 
@@ -59,8 +62,111 @@ struct InterpreterTests {
     private let models = TestModels()
     private let output = RecordedOutput()
 
-    private func interpreter(_ results: [Transcript]) -> Interpreter {
-        Interpreter(recognizer: Script(results: results), translator: models, voice: models, output: output)
+    private func interpreter(_ results: [Transcript], language: Language = .english) -> Interpreter {
+        Interpreter(recognizer: Script(results: results, language: language), translator: models, voice: models, output: output)
+    }
+
+    @Test func koreanFinalFragmentsBelongToOneUtterance() async throws {
+        let relay = interpreter([
+            Transcript(text: "아 근데", endFrame: 6400, isFinal: true),
+            Transcript(text: "이 영상", startFrame: 7000, endFrame: 12000, isFinal: false),
+            Transcript(text: "이 기능은", startFrame: 7000, endFrame: 16000, isFinal: true),
+            Transcript(text: "이 기능은", startFrame: 7000, endFrame: 16000, isFinal: true),
+            Transcript(text: "유용", startFrame: 16700, endFrame: 22000, isFinal: true),
+            Transcript(text: "합니다.", startFrame: 22000, endFrame: 30000, isFinal: true)
+        ], language: .korean)
+        var events = [RelayEvent]()
+        try await relay.run(input) { events.append($0) }
+        #expect(events.contains(.preview("아 근데 이 영상")))
+        #expect(models.requests == ["아 근데 이 기능은 유용합니다."])
+        #expect(models.spoken == models.requests)
+    }
+
+    @Test func preservesShortReplyAndFlushesOnlyFinalTextAtEnd() async throws {
+        let relay = interpreter([
+            Transcript(text: "네", startFrame: 31000, endFrame: 34000, isFinal: true),
+            Transcript(text: "다음 안건", startFrame: 35000, endFrame: 50000, isFinal: true),
+            Transcript(text: "임시", startFrame: 50000, endFrame: 51000, isFinal: false)
+        ], language: .korean)
+        try await relay.run(input) { _ in }
+        #expect(models.requests == ["네", "다음 안건"])
+        #expect(models.spoken == models.requests)
+    }
+
+    @Test func punctuationAloneNeverBecomesASeparateTranslation() async throws {
+        let relay = interpreter([
+            Transcript(text: "질문하실", endFrame: 8000, isFinal: true),
+            Transcript(text: "분", startFrame: 8000, endFrame: 12000, isFinal: true),
+            Transcript(text: "계신가요?", startFrame: 12000, endFrame: 26000, isFinal: true),
+            Transcript(text: ".", startFrame: 26000, endFrame: 38000, isFinal: true)
+        ], language: .korean)
+        try await relay.run(input) { _ in }
+        #expect(models.requests == ["질문하실 분 계신가요?"])
+        #expect(models.spoken == models.requests)
+    }
+
+    @Test func koreanBoundariesPreserveAudioRangesAndDoNotMergeAcrossPauses() {
+        var lines = [Transcript]()
+        let buffer = Utterances(language: .korean, preview: { _ in }) { lines.append($0) }
+        buffer.receive(Transcript(text: "회의에", startFrame: 100, endFrame: 6400, isFinal: true))
+        buffer.receive(Transcript(text: "참석하실 분", startFrame: 7200, endFrame: 25000, isFinal: true))
+        #expect(lines.isEmpty)
+        buffer.receive(Transcript(text: "계신가요?", startFrame: 42000, endFrame: 56000, isFinal: true))
+        #expect(lines.map(\.text) == ["회의에 참석하실 분", "계신가요?"])
+        #expect(lines.map(\.startFrame) == [100, 42000])
+        #expect(lines.map(\.endFrame) == [25000, 56000])
+        #expect(lines.allSatisfy { $0.isFinal })
+    }
+
+    @Test func unpunctuatedKoreanHasBoundedWaitAndCancellationDropsPendingSpeech() async throws {
+        var lines = [String]()
+        var preview = ""
+        let buffer = Utterances(language: .korean, preview: { preview = $0 }) { lines.append($0.text) }
+        let stopped = Utterances(language: .korean, preview: { _ in }) { lines.append($0.text) }
+        let part = Transcript(text: "첫 번째 안건", endFrame: 8000, isFinal: true)
+        stopped.receive(part)
+        stopped.cancel()
+        buffer.receive(part)
+        buffer.receive(Transcript(text: "아직", startFrame: 8400, endFrame: 12000, isFinal: false))
+        #expect(lines.isEmpty)
+        for _ in 0..<40 where lines.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(lines == ["첫 번째 안건"])
+        #expect(preview == "아직")
+        buffer.flush()
+        #expect(lines.count == 1)
+    }
+
+    @Test func longKoreanSpeechHasAnAudioLimitAndClearEndingsDoNotWait() {
+        var lines = [String]()
+        let buffer = Utterances(language: .korean, preview: { _ in }) { lines.append($0.text) }
+        buffer.receive(Transcript(text: "네", endFrame: 1000, isFinal: true))
+        buffer.receive(Transcript(text: "좋습니다", startFrame: 1000, endFrame: 8000, isFinal: true))
+        #expect(lines == ["네", "좋습니다"])
+        buffer.receive(Transcript(text: "앞서 논의한", startFrame: 8000, endFrame: 44000, isFinal: true))
+        buffer.receive(Transcript(text: "안건에 대해", startFrame: 44000, endFrame: 104000, isFinal: true))
+        #expect(lines.last == "앞서 논의한 안건에 대해")
+    }
+
+    @Test func stoppingBeforeRecognizerShutdownCancelsThePendingConfirmation() async throws {
+        let (ready, started) = AsyncStream.makeStream(of: Void.self)
+        let (pause, resume) = AsyncStream.makeStream(of: Void.self)
+        let shutdown = Task { for await _ in pause { break } }
+        defer { resume.finish() }
+        let fragment = Transcript(text: "질문하실 분", endFrame: 12000, isFinal: true)
+        let script = Script(results: [fragment], language: .korean) {
+            started.yield()
+            await shutdown.value
+        }
+        let relay = Interpreter(recognizer: script, translator: models, voice: models, output: output)
+        var events = [RelayEvent]()
+        let task = Task { try await relay.run(input) { events.append($0) } }
+        for await _ in ready { break }
+        task.cancel()
+        relay.stop()
+        await #expect(throws: CancellationError.self) { try await task.value }
+        try await Task.sleep(for: .milliseconds(1400))
+        #expect(events == [.preview("질문하실 분")])
+        #expect(models.requests.isEmpty)
     }
 
     @Test func onlyFinalSpeechInOrder() async throws {
@@ -120,8 +226,55 @@ struct InterpreterTests {
 }
 
 struct PauseTests {
+    @Test func longKoreanSpeechTakesTheNextBriefPauseOrRequestsAFinalWithoutOne() {
+        var detector = PauseDetector(language: .korean)
+        let quiet = [Int16](repeating: 0, count: blockSize)
+        let speech = [Int16](repeating: 2_500, count: blockSize)
+        let first = Array(repeating: speech, count: 100) + Array(repeating: quiet, count: 6)
+        let next = Array(repeating: speech, count: 60) + Array(repeating: quiet, count: 5)
+        let blocks = first + next + Array(repeating: speech, count: 210)
+        let boundaries = blocks.indices.filter { detector.observe(blocks[$0]) }
+        #expect(boundaries == [170, 370])
+    }
+
+    @Test func idleTimeAndIndependentlyFinalizedSpeechDoNotShortenTheNextPhrase() {
+        var detector = PauseDetector(language: .korean)
+        let quiet = [Int16](repeating: 0, count: blockSize)
+        let speech = [Int16](repeating: 2_500, count: blockSize)
+        let first = Array(repeating: quiet, count: 250) + Array(repeating: speech, count: 175)
+        let next = Array(repeating: speech, count: 50) + Array(repeating: quiet, count: 25)
+        let before = first.indices.filter { detector.observe(first[$0]) }
+        let end = Int64(first.count * blockSize)
+        let after = next.indices.filter { detector.observe(next[$0], finalFrame: end) }
+        #expect(before.isEmpty)
+        #expect(after == [next.count - 1])
+    }
+
+    @Test func aKoreanEndingOnlyShortensTheWaitForTheSpeechItCovers() {
+        var detector = PauseDetector(language: .korean)
+        let quiet = [Int16](repeating: 0, count: blockSize)
+        let speech = [Int16](repeating: 2_500, count: blockSize)
+        let phrase = Array(repeating: speech, count: 10)
+        let blocks = phrase + Array(repeating: quiet, count: 15) + phrase + Array(repeating: quiet, count: 30)
+        let end = Int64(phrase.count * blockSize)
+        let boundaries = blocks.indices.filter { detector.observe(blocks[$0], endingFrame: end) }
+        #expect(boundaries == [19, 59])
+        #expect(Utterances.hasKoreanEnding("맞습니다. "))
+        #expect(!Utterances.hasKoreanEnding("질문하실."))
+    }
+
+    @Test func koreanWaitsThroughABreathBeforeThePredicate() {
+        var detector = PauseDetector(language: .korean)
+        let quiet = [Int16](repeating: 0, count: blockSize)
+        let speech = [Int16](repeating: 2_500, count: blockSize)
+        let phrase = Array(repeating: speech, count: 10)
+        let blocks = phrase + Array(repeating: quiet, count: 22) + phrase + Array(repeating: quiet, count: 30)
+        let boundaries = blocks.indices.filter { detector.observe(blocks[$0]) }
+        #expect(boundaries == [66])
+    }
+
     @Test func detectsOneBoundaryAfterSpeech() {
-        var detector = PauseDetector()
+        var detector = PauseDetector(language: .english)
         let quiet = [Int16](repeating: 45, count: blockSize)
         let speech = [Int16](repeating: -2_500, count: blockSize)
         let noise = Array(repeating: quiet, count: 20) + [speech] + Array(repeating: quiet, count: 12)
@@ -131,7 +284,7 @@ struct PauseTests {
     }
 
     @Test func aSteadyBackgroundDoesNotHidePauses() {
-        var detector = PauseDetector()
+        var detector = PauseDetector(language: .english)
         let noise = [Int16](repeating: 310, count: blockSize)
         let speech = [Int16](repeating: 3_200, count: blockSize)
         let phrase = Array(repeating: speech, count: 28) + Array(repeating: noise, count: 18)

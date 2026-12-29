@@ -262,7 +262,7 @@ struct RelayView: View {
                                 ForEach(model.lines) { line in
                                     VStack(alignment: .leading, spacing: 5) {
                                         Text(line.original).foregroundStyle(.secondary)
-                                        Text(line.translation ?? (model.active ? "번역 중..." : "송출 중지됨"))
+                                        Text(line.translation ?? (model.active ? "번역 중..." : "번역 미완료"))
                                             .font(.system(size: 19, weight: .medium))
                                     }
                                 }
@@ -330,6 +330,7 @@ struct RelayView: View {
         case .saving: return "구간별 녹음을 저장하고 있습니다."
         case .live, .sendingExample:
             if model.virtualMic != nil && !model.micInUse {
+                if model.phase == .live { return "마이크를 계속 듣고 있습니다. 수신 앱이 감지되지 않습니다." }
                 return "수신 앱이 감지되지 않습니다. 회의 앱에서 Speech Relay Mic을 선택하세요."
             }
             return model.phase == .live ? "마이크를 듣고 있습니다. 번역 음성만 송출합니다."

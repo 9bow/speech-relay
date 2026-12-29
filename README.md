@@ -71,6 +71,8 @@ The app keeps its player bound to the physical output for clocking. The tap sele
 2. Click **기본 설정으로 시험**. When the app indicates an active reader, click **예문 송출**. The page records up to 15 seconds from the explicitly selected Speech Relay input. It rejects a missing, ambiguous or mismatched device. Stop early if the app still shows **연결 대기**.
 3. Repeat with **음성 처리 끄고 시험**. Listen to both clips at low volume. The second test requests no echo cancellation, noise suppression or automatic gain control for that stream. The two players hold temporary audio in the tab. Close it to discard the results and release the input.
 
+The checker displays the actual input track rate when available and scans the entire decoded recording after capture. A clip at or below -72 dBFS may still have opened the correct device. If you sent the example and both clips are silent, close the test tab and try the same device in Chrome before changing audio hardware. A peak above the threshold still requires a listening check.
+
 | Playback | Next check |
 | --- | --- |
 | Both contain the translated sentence | Check the Meet site's microphone permission and the exact device on the pre-join screen. A local clip only verifies the browser input path. |
@@ -99,7 +101,9 @@ Microphone -> 16 kHz mono PCM -> Apple Speech -> final text -> Apple Translation
 Meeting microphone <- Speech Relay Mic <- AVAudioEngine <- speech synthesis
 ```
 
-- [SpeechAnalyzer](https://developer.apple.com/documentation/speech/speechanalyzer) and SpeechTranscriber stream live text. The app asks for early finalization after about 400 ms of quiet relative to recent background levels. The model can finalize independently. A long or noisy utterance may take longer. Only final text proceeds to speech, since spoken corrections cannot be taken back.
+- [SpeechAnalyzer](https://developer.apple.com/documentation/speech/speechanalyzer) and SpeechTranscriber stream live text. The app normally requests early finalization after about 400 ms of quiet. For Korean it waits for one second of quiet unless the latest draft covers the end of the speech and has a common sentence ending or short reply. This gives a speaker time to pause before the predicate. The model can finalize independently. A long or noisy utterance may take longer. Only final text proceeds to speech, since spoken corrections cannot be taken back.
+- During continuous Korean speech the app looks for a 200 ms break after six seconds without a final result. At eight seconds it requests a final even if the speaker continues. This can split a long sentence. The recognition engine controls when the result arrives.
+- A Korean final fragment may be only part of a sentence. The app groups nearby fragments until sentence punctuation, a common ending, a short reply or a gap of at least one second in the input. It waits up to 1.2 seconds without new recognition updates, capped at three seconds from the first pending fragment or six seconds of recognized audio. Interim text stays in the preview. A normal end of input flushes final text, while stopping cancels pending speech. The displayed synthesis time starts after grouping.
 - [TranslationSession](https://developer.apple.com/documentation/translation/translationsession) uses installed models and requests the low-latency strategy on macOS 26.4 and later. On earlier macOS 26 releases it uses the available on-device strategy.
 - [AVSpeechSynthesizer.write](https://developer.apple.com/documentation/avfaudio/avspeechsynthesizer/write(_:tobuffercallback:)) streams audio into a player bound to the selected output. Capture continues during playback. The pipeline limits queued work and reports overload if it cannot keep up.
 - **확정 후 합성** measures time from transcript confirmation to queuing the first audio buffer, including any wait behind earlier speech. It excludes endpoint detection, the remaining playback delay and meeting network latency.
@@ -128,7 +132,7 @@ To reproduce the package checks locally, run `RELEASE_TAG=v0.1.3 ./scripts/packa
 
 [Interpreter.swift](Sources/SpeechRelay/Interpreter.swift) defines the provider contracts. [SessionModel.swift](Sources/SpeechRelay/SessionModel.swift) creates the providers for each run. Replace individual providers there and keep the capture and playback routing unchanged.
 
-- A `Recognizing` adapter consumes 16 kHz mono Int16 blocks and reports provisional or final text with start and end frames on the input sample clock. When recording is enabled, forward the same blocks to the recorder before reporting the corresponding results.
+- A `Recognizing` adapter exposes the source language, consumes 16 kHz mono Int16 blocks and reports provisional or final text with start and end frames on the input sample clock. When recording is enabled, forward the same blocks to the recorder before reporting the corresponding results.
 - A `Translating` adapter receives one confirmed utterance at a time and returns target text in order.
 - A `Synthesizing` adapter streams mono Float32 blocks at a stable sample rate and must honor stop. Prepare the corresponding output format before capture.
 

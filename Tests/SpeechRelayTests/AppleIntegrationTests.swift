@@ -86,6 +86,35 @@ struct AppleIntegrationTests {
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func koreanQuestionKeepsItsPredicateAcrossShortPauses() async throws {
+        let voice = try AppleVoice(.korean)
+        defer { voice.stop() }
+        var samples = [Int16]()
+        for part in ["질문하실", "분", "계신가요?"] {
+            var audio = [Float]()
+            var rate = 0.0
+            for try await block in voice.synthesize(part) {
+                rate = block.rate
+                audio += block.samples
+            }
+            // Replace the voice's variable padding with half a second of quiet.
+            let pcm = try Example.resample(audio, rate: rate)
+            let first = try #require(pcm.firstIndex { abs(Int($0)) > 160 })
+            let last = try #require(pcm.lastIndex { abs(Int($0)) > 160 })
+            samples += pcm[first...last]
+            samples += Array(repeating: 0, count: inputRate / 2)
+        }
+        let recognizer = try await AppleRecognizer(language: .korean)
+        var lines = [String]()
+        let buffer = Utterances(language: .korean, preview: { _ in }) { lines.append($0.text) }
+        try await recognizer.recognize(Example.stream(samples), report: buffer.receive)
+        buffer.flush()
+        #expect(lines.count == 1)
+        let question = try #require(lines.first)
+        #expect(question.contains("질문") && question.contains("분") && question.contains("계신"))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func repeatSpeechWithBackgroundNoise() async throws {
         let phrase = try await Example.make(.korean)
         let silence = [Int16](repeating: 0, count: inputRate)
