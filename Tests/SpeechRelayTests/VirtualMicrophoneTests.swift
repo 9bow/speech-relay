@@ -48,6 +48,11 @@ struct VirtualMicrophoneTests {
         #expect(try !device.isHidden)
         #expect(try device.inputStreamConfiguration.map(\.mNumberChannels) == [1])
         #expect(try device.outputStreamConfiguration.isEmpty)
+        if before.defaultInput == 0 {
+            #expect(try device.nominalSampleRate == 44_100)
+            #expect(AudioDevices.scan().defaultInput == 0)
+        }
+        #expect(AudioDevices.scan().defaultOutput == before.defaultOutput)
         #expect(throws: RelayError.self) { try VirtualMicrophone.recover(defaults: defaults) }
         try mic.verify()
         for mode in [SessionModel.Mode.example, .voiceTest] {

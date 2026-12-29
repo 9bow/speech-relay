@@ -4,7 +4,7 @@ A one-way, on-device interpreter for meetings on Apple Silicon Macs running macO
 
 ## Try it
 
-Download the main ZIP and matching SHA-256 file from [Releases](https://github.com/9bow/realtime-speech-translator/releases). Check the archive in its download directory with `shasum -a 256 -c SpeechRelay-0.1.2-macos-arm64.zip.sha256`. Unzip it and open **Speech Relay.app**. The separate receiver is optional.
+Download the main ZIP and matching SHA-256 file from [Releases](https://github.com/9bow/realtime-speech-translator/releases). Check the archive in its download directory with `shasum -a 256 -c SpeechRelay-0.1.3-macos-arm64.zip.sha256`. Unzip it and open **Speech Relay.app**. The separate receiver is optional.
 
 Build from source with Xcode 26.4 or newer and the macOS SDK. No package dependencies, API keys or model accounts are required.
 
@@ -54,16 +54,30 @@ The default **Speech Relay Mic** uses a public [Core Audio process tap](https://
 
 ### Check the audio before joining
 
-- **Zoom Workplace for Mac**. Open **Settings > Audio**. Select **Speech Relay Mic** under Microphone. Wait for the reader, click **예문 송출** and immediately start **Test microphone**. If Zoom only opens the stream when the test starts, start it first. On the first run, models may take longer than Zoom's recording window. Let them load and repeat. Listen for the complete translated sentence in Zoom's own playback.
+- **Zoom Workplace for Mac**. Open **Settings > Audio**. Select **Speech Relay Mic** under Microphone. Wait for the reader, click **예문 송출** and start **Test microphone** when the app displays **예문 송출 중입니다**. If Zoom only opens the stream when the test starts, start it first. The first model load can take longer than Zoom's recording window. Repeat after preparation and listen for the complete sentence in Zoom's own playback.
 - **Google Meet**. Use the [microphone dropdown](https://support.google.com/meet/answer/10409699?hl=en) on the preview screen or the arrow beside the microphone in a call. Select the named device, unmute for a test and check the input meter when the translation plays. A speaker test only checks playback. For English output, select English for transcription. Verify with a recording or a second listener. An empty transcript alone cannot distinguish silence from a recognition error.
 - **Live translation**. Speech Relay only sends synthesized audio after a phrase is confirmed. Silence during the original speech is expected. The displayed milliseconds measure confirmation to the first queued audio block. Network and meeting playback time are excluded.
 - **Permission delay**. If the input was opened while the screen was locked, unlock the Mac and review the receiving app's audio requests. Then reselect the microphone, reopen the Audio panel or reload the meeting preview. Speech Relay cannot grant these permissions for other apps.
-- **No system default input**. On a Mac mini with no physical microphone, Chrome listed the aggregate but produced a synthetic test signal in Zoom Web. Chromium [checks the default input](https://github.com/chromium/chromium/blob/main/media/audio/mac/audio_manager_mac.cc#L639-L641) [before querying the requested device](https://github.com/chromium/chromium/blob/main/media/audio/audio_system_helper.cc#L101-L120). The aggregate could not be the system default on that Mac. Use Zoom desktop for a microphone-free test. Speech Relay never changes the system defaults.
+- **No system default input**. On a Mac mini with no physical microphone, Chrome listed the aggregate but produced a periodic test tone with default audio processing. Chromium [checks the default input](https://github.com/chromium/chromium/blob/main/media/audio/mac/audio_manager_mac.cc#L639-L641) [before querying the requested device](https://github.com/chromium/chromium/blob/main/media/audio/audio_system_helper.cc#L101-L120). With processing disabled, Chrome requested 44.1 kHz and failed to open a 48 kHz aggregate. When there is no default input, Speech Relay now requests 44.1 kHz on its newly created, idle aggregate if supported. It leaves physical devices and system defaults alone. This does not control the processing settings used by Meet.
 - **Bluetooth headset**. Opening a [headset microphone](https://support.apple.com/en-us/102217) can change the hardware format and [stop the audio engine](https://developer.apple.com/documentation/avfaudio/avaudioengineconfigurationchangenotification). Speech Relay opens capture first and recovers playback on the same output. It discards interrupted buffers to avoid replaying partial speech. If the device is replaced, check the route and restart. Using the Mac's built-in microphone and headphones for output also avoids a headset microphone switch.
 
 The app keeps its player bound to the physical output for clocking. The tap selects this process only and uses the [muted behavior](https://developer.apple.com/documentation/coreaudio/catapmutebehavior) to route audio away from the speaker. The microphone is never played into the tap directly. If you already have a duplex virtual cable such as BlackHole, you can select it manually instead. Keep other apps and system sounds off that cable.
 
-**Verified locally** on an Apple Silicon Mac mini running macOS 26.6.2 with no physical input or external audio driver. Zoom Workplace 7.3.0 recorded and replayed the full English translation of the Korean example in its microphone test. The silent control stayed silent. A forced engine stop before the first translated buffer also recovered in Zoom. Google Meet, a remote participant and a physical Bluetooth headset require separate verification.
+**Verified locally** on an Apple Silicon Mac mini running macOS 26.6.2 with no physical input or external audio driver. Zoom Workplace 7.3.0 recorded and replayed the full English translation of the Korean example in its microphone test. Chrome 159 also recorded the translation on the local checker with processing disabled. Live Meet delivery, Dia playback, a remote participant and a physical Bluetooth headset require separate verification.
+
+### Compare browser input without joining a call
+
+1. Close meeting tabs and the receiver, stop interpreting and leave **Speech Relay Mic** on. In **회의 연결 방법 > 브라우저 수신 점검**, choose the browser used for the meeting. This opens a local file. If device labels are hidden, **장치 이름 확인** briefly opens the default input for permission and stops it before any recording.
+2. Click **기본 설정으로 시험**. When the app indicates an active reader, click **예문 송출**. The page records up to 15 seconds from the explicitly selected Speech Relay input. It rejects a missing, ambiguous or mismatched device. Stop early if the app still shows **연결 대기**.
+3. Repeat with **음성 처리 끄고 시험**. Listen to both clips at low volume. The second test requests no echo cancellation, noise suppression or automatic gain control for that stream. The two players hold temporary audio in the tab. Close it to discard the results and release the input.
+
+| Playback | Next check |
+| --- | --- |
+| Both contain the translated sentence | Check the Meet site's microphone permission and the exact device on the pre-join screen. A local clip only verifies the browser input path. |
+| Only the second contains speech | The browser's processing path matters. Compare another browser and test Meet's noise cancellation setting separately. The local test does not change Meet. |
+| Both are silent, beep or fail to open | Check the browser's microphone and system audio permissions. Repeat in another browser with other readers closed, then compare with Zoom desktop or the receiver. |
+
+macOS handles system audio access separately for each receiving app. [Apple documents the usage description required for tap capture](https://developer.apple.com/documentation/coreaudio/capturing-system-audio-with-core-audio-taps). [Chromium's Mac build](https://github.com/chromium/chromium/blob/main/chrome/tools/build/mac/infoplist_strings_util.cc#L188) includes it. The [Dia 1.63.0 build 94068 archive](https://releases.diabrowser.com/release/Dia-1.63.0-94068.zip) had a microphone description but no `NSAudioCaptureUsageDescription` in its app or helper property lists or localized InfoPlist strings. This is a compatibility clue. It does not establish the cause of silence on a specific Mac.
 
 ### Optional independent input meter
 
@@ -108,7 +122,7 @@ The public microphone tests create and remove a real temporary device, verify it
 
 The [Build Release workflow](.github/workflows/release.yml) follows the manual build and tag publication model used by [9bow/OST](https://github.com/9bow/OST/blob/main/.github/workflows/release.yml). Run it on a branch with publishing off to test and store a workflow artifact. To publish, update the bundle version in `Resources/Info.plist`, add `docs/releases/v<VERSION>.md`, push a matching version tag, and dispatch **Build Release** on that tag with **publish** enabled. The macOS job runs the default tests, builds both apps, checks signatures after extraction and generates checksums. Only the release job can write repository contents.
 
-To reproduce the package checks locally, run `RELEASE_TAG=v0.1.2 ./scripts/package-release.sh`. The archives contain only the app bundles. Session data, generated examples and local preferences stay outside the archives.
+To reproduce the package checks locally, run `RELEASE_TAG=v0.1.3 ./scripts/package-release.sh`. The archives contain only the app bundles. Session data, generated examples and local preferences stay outside the archives.
 
 ## Adding models
 

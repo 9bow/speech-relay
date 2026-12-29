@@ -39,5 +39,6 @@ package_bundle() {
 }
 
 test -n "$(plutil -extract NSSpeechRecognitionUsageDescription raw 'Speech Relay.app/Contents/Info.plist')"
-package_bundle 'Speech Relay.app' SpeechRelay 'Speech Relay.app/Contents/Resources/AppIcon.icns'
+package_bundle 'Speech Relay.app' SpeechRelay 'Speech Relay.app/Contents/Resources/AppIcon.icns' \
+    'Speech Relay.app/Contents/Resources/BrowserCheck.html'
 package_bundle 'Speech Relay Receiver.app' SpeechRelay-Receiver

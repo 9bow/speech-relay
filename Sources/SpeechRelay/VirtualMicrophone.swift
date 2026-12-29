@@ -46,6 +46,17 @@ final class VirtualMicrophone {
             ]
             try Self.check(AudioHardwareCreateAggregateDevice(properties as CFDictionary, &device))
             try verify()
+            // With no default input, Chromium may open an unprocessed track at 44.1 kHz.
+            // AUHAL rejects a mismatch. Only change our newly created, idle aggregate.
+            let input = AudioHardwareDevice(id: device)
+            let rate = 44_100.0
+            if (try? AudioHardwareSystem.shared.defaultInputDevice == nil) == true,
+               let rates = try? input.availableNominalSampleRates,
+               rates.contains(where: { $0.mMinimum <= rate && rate <= $0.mMaximum }),
+               (try? input.nominalSampleRate) != rate, !isInUse {
+                // If the rate is fixed, retain the working format for native clients.
+                try? input.setNominalSampleRate(rate)
+            }
         } catch {
             try close()
             throw error

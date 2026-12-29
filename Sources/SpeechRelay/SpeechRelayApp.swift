@@ -304,10 +304,10 @@ struct RelayView: View {
                     Text("마이크 없이도 예문을 미리 들어볼 수 있습니다.").foregroundStyle(.secondary)
                 } else if !model.micInUse && model.devices.defaultInput == 0 {
                     Text("기본 입력이 없으면 Chrome에서 연결되지 않을 수 있습니다.")
-                    Text("Zoom 데스크톱 > 설정 > 오디오에서 Speech Relay Mic을 선택하세요.")
+                    Text("Zoom 데스크톱에서 시험하거나 회의 연결 방법에서 브라우저 수신을 점검하세요.")
                         .foregroundStyle(.secondary)
                 } else {
-                    Text(model.micInUse ? "예문 송출을 누르면 연결된 앱에 번역 음성이 전달됩니다."
+                    Text(model.micInUse ? "예문 송출을 누른 뒤 회의 앱의 입력 레벨을 확인하세요."
                          : "Zoom 또는 Meet의 마이크에서 Speech Relay Mic을 선택하세요.").foregroundStyle(.secondary)
                 }
             }
@@ -333,7 +333,7 @@ struct RelayView: View {
                 return "수신 앱이 감지되지 않습니다. 회의 앱에서 Speech Relay Mic을 선택하세요."
             }
             return model.phase == .live ? "마이크를 듣고 있습니다. 번역 음성만 송출합니다."
-                : "번역한 예문을 회의용 마이크로 송출합니다."
+                : "예문 송출 중입니다. Zoom 마이크 테스트는 지금 시작하세요."
         case .testing: return "문장이 확정되면 마이크를 닫고 이 Mac에서 번역을 재생합니다."
         case .preview: return "이 Mac에서만 번역 음성을 미리 듣고 있습니다."
         }
@@ -388,14 +388,30 @@ struct RelayView: View {
             Text("1. Speech Relay Mic을 켜세요. 예문은 실제 마이크 없이도 시험할 수 있습니다.")
             Text("2. Zoom이나 Meet에서 마이크는 Speech Relay Mic으로, 스피커는 이어폰으로 설정하세요.")
             Text("3. Mac의 잠금을 풀고 회의 앱이나 브라우저의 마이크와 시스템 오디오 접근 요청을 확인하세요. 연결 대기가 계속되면 마이크를 다시 선택하거나 입장 전 화면을 새로 고치세요.")
-            Text("4. 다른 앱에서 사용 중으로 바뀌면 예문 송출을 누르세요. Zoom은 바로 마이크 테스트를 시작해 재생되는 문장을 듣고, Meet은 입장 전 입력 레벨을 확인하세요.")
+            Text("4. 다른 앱에서 사용 중으로 바뀌면 예문 송출을 누르세요. 모델 준비가 끝나고 송출 중이라고 표시될 때 Zoom 마이크 테스트를 시작하세요. Meet에서는 입장 전 입력 레벨을 확인하세요.")
             Text("5. 실제 마이크를 입력으로 선택하고 통역을 시작하세요. 문장이 확정된 뒤에만 번역 음성이 나갑니다.")
+            if let check = Bundle.main.url(forResource: "BrowserCheck", withExtension: "html") {
+                Divider()
+                Text("Meet에서 소리가 없으면 회의와 Receiver를 닫고 통역을 중지하세요. 브라우저가 받은 예문을 이 Mac에서 들어볼 수 있습니다.")
+                Menu("브라우저 수신 점검") {
+                    let browsers = NSWorkspace.shared.urlsForApplications(toOpen: URL(string: "https://meet.google.com/")!)
+                    ForEach(browsers, id: \.self) { browser in
+                        Button(browser.deletingPathExtension().lastPathComponent) {
+                            showingSetup = false
+                            NSWorkspace.shared.open([check], withApplicationAt: browser, configuration: .init()) { _, error in
+                                if error != nil { NSWorkspace.shared.activateFileViewerSelecting([check]) }
+                            }
+                        }
+                    }
+                }
+                .disabled(model.active)
+            }
             Divider()
             Text("중지하면 가상 마이크가 무음으로 유지됩니다. 끄거나 앱을 닫으면 실제 마이크로 전환될 수 있으니 회의 앱에서 먼저 음소거하세요.")
                 .foregroundStyle(.secondary)
         }
         .fixedSize(horizontal: false, vertical: true)
-        .frame(width: 310, alignment: .leading)
+        .frame(width: 370, alignment: .leading)
         .padding(22)
     }
 }

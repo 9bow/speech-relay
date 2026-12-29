@@ -9,6 +9,7 @@ contents="$app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources"
 cp "$bin/SpeechRelay" "$contents/MacOS/"
 cp Resources/Info.plist "$contents/"
+cp Resources/BrowserCheck.html "$contents/Resources/"
 plutil -lint "$contents/Info.plist"
 
 icons=".build/AppIcon.iconset"
