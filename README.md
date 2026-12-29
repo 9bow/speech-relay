@@ -4,7 +4,7 @@ A one-way, on-device interpreter for meetings on Apple Silicon Macs running macO
 
 ## Try it
 
-Download the main ZIP and matching SHA-256 file from [Releases](https://github.com/9bow/realtime-speech-translator/releases). Check the archive in its download directory with `shasum -a 256 -c SpeechRelay-0.1.3-macos-arm64.zip.sha256`. Unzip it and open **Speech Relay.app**. The separate receiver is optional.
+Download the main ZIP and matching SHA-256 file from [Releases](https://github.com/9bow/realtime-speech-translator/releases). Check the archive in its download directory with `shasum -a 256 -c SpeechRelay-0.1.4-macos-arm64.zip.sha256`. Unzip it and open **Speech Relay.app**. The separate receiver is optional.
 
 Build from source with Xcode 26.4 or newer and the macOS SDK. No package dependencies, API keys or model accounts are required.
 
@@ -67,6 +67,8 @@ The app keeps its player bound to the physical output for clocking. The tap sele
 
 ### Compare browser input without joining a call
 
+For a new Mac, the [v0.1.4 browser test kit](https://github.com/9bow/realtime-speech-translator/releases/download/v0.1.4/SpeechRelay-Chrome-Check-v0.1.4.zip) includes both app archives, their checksums, the bundled checker and a separate page with local WebRTC loopback. Verify the [kit checksum](https://github.com/9bow/realtime-speech-translator/releases/download/v0.1.4/SpeechRelay-Chrome-Check-v0.1.4.zip.sha256) and follow the included README. The steps below use just the main app.
+
 1. Close meeting tabs and the receiver, stop interpreting and leave **Speech Relay Mic** on. In **회의 연결 방법 > 브라우저 수신 점검**, choose the browser used for the meeting. This opens a local file. If device labels are hidden, **장치 이름 확인** briefly opens the default input for permission and stops it before any recording.
 2. Click **기본 설정으로 시험**. When the app indicates an active reader, click **예문 송출**. The page records up to 15 seconds from the explicitly selected Speech Relay input. It rejects a missing, ambiguous or mismatched device. Stop early if the app still shows **연결 대기**.
 3. Repeat with **음성 처리 끄고 시험**. Listen to both clips at low volume. The second test requests no echo cancellation, noise suppression or automatic gain control for that stream. The two players hold temporary audio in the tab. Close it to discard the results and release the input.
@@ -126,7 +128,7 @@ The public microphone tests create and remove a real temporary device, verify it
 
 The [Build Release workflow](.github/workflows/release.yml) follows the manual build and tag publication model used by [9bow/OST](https://github.com/9bow/OST/blob/main/.github/workflows/release.yml). Run it on a branch with publishing off to test and store a workflow artifact. To publish, update the bundle version in `Resources/Info.plist`, add `docs/releases/v<VERSION>.md`, push a matching version tag, and dispatch **Build Release** on that tag with **publish** enabled. The macOS job runs the default tests, builds both apps, checks signatures after extraction and generates checksums. Only the release job can write repository contents.
 
-To reproduce the package checks locally, run `RELEASE_TAG=v0.1.3 ./scripts/package-release.sh`. The archives contain only the app bundles. Session data, generated examples and local preferences stay outside the archives.
+To reproduce the package checks locally, run `RELEASE_TAG=v0.1.4 ./scripts/package-release.sh`. The two app archives contain only the app bundles. Session data, generated examples and local preferences stay outside the archives.
 
 ## Adding models
 
