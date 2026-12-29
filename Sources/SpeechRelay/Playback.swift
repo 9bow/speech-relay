@@ -2,19 +2,22 @@ import AVFoundation
 
 @MainActor
 final class Playback: AudioOutput {
-    private let engine = AVAudioEngine()
+    private let engine: AVAudioEngine
     private let player = AVAudioPlayerNode()
     private let device: AudioDevice
     private let virtualMic: VirtualMicrophone?
     private let format: AVAudioFormat
     private var pending = 0
+    private var generation = 0
     private var stopped = false
 
-    init(device: AudioDevice, rate: Double, virtualMic: VirtualMicrophone? = nil) throws {
+    init(device: AudioDevice, rate: Double, virtualMic: VirtualMicrophone? = nil,
+         engine: AVAudioEngine = AVAudioEngine()) throws {
+        self.engine = engine
         self.device = device
         self.virtualMic = virtualMic
         try virtualMic?.verify()
-        guard AudioDevices.scan().devices.contains(device) else { throw RelayError.deviceChanged }
+        guard AudioDevices.scan().supports(output: device) else { throw RelayError.deviceChanged }
         guard let mono = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1) else {
             throw RelayError.audioFormat
         }
@@ -30,14 +33,24 @@ final class Playback: AudioOutput {
     func enqueue(_ block: VoiceBlock, played: Played? = nil) async throws {
         try Task.checkCancellation()
         // Keep a small playout buffer, without queuing minutes of stale speech.
-        while pending > Int(block.rate * 0.45) {
-            guard engine.isRunning else { throw RelayError.deviceChanged }
+        while engine.isRunning && pending > Int(block.rate * 0.45) {
             try await Task.sleep(for: .milliseconds(15))
+        }
+        guard !stopped else { throw RelayError.deviceChanged }
+        try virtualMic?.verify()
+        if !engine.isRunning {
+            // A hardware rate or channel change stops AVAudioEngine even on the same route.
+            // Leave the mixer-to-output format automatic so start() picks up the new format.
+            guard AudioDevices.scan().supports(output: device) else { throw RelayError.deviceChanged }
+            generation += 1
+            pending = 0
+            player.stop()
+            try engine.outputNode.auAudioUnit.setDeviceID(device.object)
+            try engine.start()
         }
         guard engine.isRunning, engine.outputNode.auAudioUnit.deviceID == device.object else {
             throw RelayError.deviceChanged
         }
-        try virtualMic?.verify()
         guard format.sampleRate == block.rate,
               let pcm = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(block.samples.count)),
               let channel = pcm.floatChannelData?[0] else { throw RelayError.audioFormat }
@@ -45,9 +58,9 @@ final class Playback: AudioOutput {
         channel.update(from: block.samples, count: block.samples.count)
         let count = block.samples.count
         pending += count
-        player.scheduleBuffer(pcm, completionCallbackType: .dataPlayedBack) { @Sendable [weak self] type in
+        player.scheduleBuffer(pcm, completionCallbackType: .dataPlayedBack) { @Sendable [weak self, generation] type in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, self.generation == generation else { return }
                 self.pending -= count
                 // stop() can also release scheduled buffers. Never count those as speech.
                 if !self.stopped && self.engine.isRunning && type == .dataPlayedBack { played?() }

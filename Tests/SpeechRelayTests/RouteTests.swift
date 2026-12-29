@@ -78,6 +78,25 @@ struct RouteTests {
         #expect(throws: RelayError.self) { try devices.route(microphone: "unplugged", cable: "cable") }
     }
 
+    @Test func aHeadsetMayChangeFormatsButCannotBeReplacedByAnotherOutput() {
+        let headset = AudioDevice(id: "headset", object: 8, name: "Headset", transport: kAudioDeviceTransportTypeBluetooth,
+                                  hasInput: true, hasOutput: true)
+        let stereo = AudioDevice(id: "headset", object: 8, name: "Headset Stereo", transport: kAudioDeviceTransportTypeBluetooth,
+                                 hasInput: false, hasOutput: true)
+        let current = AudioDevices(devices: [headset, mic], defaultInput: 8, defaultOutput: 8, alertsOutput: 8)
+        #expect(current.supports(input: headset, output: stereo))
+        #expect(current.supports(input: headset, output: headset))
+        let changed = AudioDevices(devices: [headset, mic], defaultInput: 8, defaultOutput: 1, alertsOutput: 1)
+        #expect(!changed.supports(input: headset, output: headset))
+        let missingInput = AudioDevices(devices: [stereo], defaultInput: 0, defaultOutput: 8, alertsOutput: 8)
+        #expect(!missingInput.supports(input: headset, output: headset))
+        #expect(missingInput.supports(output: headset))
+        let reused = AudioDevice(id: "replacement", object: 8, name: "Headset", transport: kAudioDeviceTransportTypeBluetooth,
+                                 hasInput: true, hasOutput: true)
+        let replacement = AudioDevices(devices: [reused], defaultInput: 8, defaultOutput: 8, alertsOutput: 8)
+        #expect(!replacement.supports(output: headset))
+    }
+
     @Test func voiceTestUsesLocalHardwareWithoutACable() throws {
         let local = AudioDevices(devices: [mic], defaultInput: 1, defaultOutput: 1, alertsOutput: 1)
         let route = try local.physicalRoute(microphone: "mic")
@@ -103,6 +122,7 @@ struct RouteTests {
         for (output, alerts) in [(UInt32(1), UInt32(2)), (2, 1)] {
             let devices = AudioDevices(devices: [mic, cable], defaultInput: 1, defaultOutput: output, alertsOutput: alerts)
             #expect(throws: RelayError.self) { try devices.route(microphone: "mic", cable: "cable") }
+            #expect(!devices.supports(input: mic, output: cable))
             if output == cable.object { #expect(devices.preview == nil) }
         }
     }

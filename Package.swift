@@ -6,6 +6,7 @@ let package = Package(
     platforms: [.macOS(.v26)],
     targets: [
         .executableTarget(name: "SpeechRelay"),
-        .testTarget(name: "SpeechRelayTests", dependencies: ["SpeechRelay"])
+        .executableTarget(name: "Receiver", path: "Tools", exclude: ["Receiver.plist"]),
+        .testTarget(name: "SpeechRelayTests", dependencies: ["SpeechRelay", "Receiver"])
     ]
 )

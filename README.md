@@ -4,7 +4,7 @@ A one-way, on-device interpreter for meetings on Apple Silicon Macs running macO
 
 ## Try it
 
-Download the main ZIP and matching SHA-256 file from [Releases](https://github.com/9bow/realtime-speech-translator/releases). Check the archive in its download directory with `shasum -a 256 -c SpeechRelay-0.1.1-macos-arm64.zip.sha256`. Unzip it and open **Speech Relay.app**. The separate receiver is optional.
+Download the main ZIP and matching SHA-256 file from [Releases](https://github.com/9bow/realtime-speech-translator/releases). Check the archive in its download directory with `shasum -a 256 -c SpeechRelay-0.1.2-macos-arm64.zip.sha256`. Unzip it and open **Speech Relay.app**. The separate receiver is optional.
 
 Build from source with Xcode 26.4 or newer and the macOS SDK. No package dependencies, API keys or model accounts are required.
 
@@ -46,23 +46,32 @@ The default **Speech Relay Mic** uses a public [Core Audio process tap](https://
 | Zoom or Meet speakers | Headphones |
 | Mac sound output and sound effects | Physical output |
 
-1. With the call disconnected, choose a voice in **설정**. Select your physical microphone. Click **켜기** beside **Speech Relay Mic**. This publishes a silent input even without a physical microphone. Local previews are disabled while this input is public.
-2. In Zoom's audio settings or the Google Meet pre-join screen, explicitly select the input above. Reopen the device list after enabling it. macOS can request microphone or system audio recording access for the receiving app or browser. Chrome also requires microphone permission for the meeting site. Grant only permissions you want that app to have.
-3. Look for **다른 앱에서 사용 중**. This means a client opened the device. It does not identify the client or prove delivery. **연결 대기** means no open reader was detected. Use **예문 송출** to test the complete translation pipeline without opening a real microphone. It sends a translated sample to every listener. Check the meeting input meter before joining.
+1. Before joining a call, choose a voice in **설정**. Click **켜기** beside **Speech Relay Mic**. This publishes a silent input even without a physical microphone. Local previews are disabled while this input is public.
+2. Keep the Mac unlocked. In the receiving app, choose **Speech Relay Mic** explicitly. Check macOS microphone and system audio access requests for that app. Browsers also need microphone access for the meeting site. Review each request before granting access.
+3. Close any other listeners, including the optional receiver. **연결 대기** means no reader was detected. **다른 앱에서 사용 중** means at least one client opened the device. It cannot identify the client or prove delivery. **예문 송출** becomes available when a reader connects. Losing the reader cancels the example, even during model preparation. Reconnecting requires a new click.
 4. Click **통역 시작**, give Speech Relay microphone access and speak a sentence. Confirm the other participant hears only the translation. If speech is cut off, check the meeting app's noise suppression settings.
 5. Press **중지** or Escape to end interpretation. The virtual input stays available and silent. **Mute in the meeting app before clicking 끄기 or closing Speech Relay.** Removing a device can cause meeting software to switch to the physical microphone. On normal shutdown the app removes the virtual input and tap. On the next launch it also checks for its own abandoned pair after an unexpected exit.
 
+### Check the audio before joining
+
+- **Zoom Workplace for Mac**. Open **Settings > Audio**. Select **Speech Relay Mic** under Microphone. Wait for the reader, click **예문 송출** and immediately start **Test microphone**. If Zoom only opens the stream when the test starts, start it first. On the first run, models may take longer than Zoom's recording window. Let them load and repeat. Listen for the complete translated sentence in Zoom's own playback.
+- **Google Meet**. Use the [microphone dropdown](https://support.google.com/meet/answer/10409699?hl=en) on the preview screen or the arrow beside the microphone in a call. Select the named device, unmute for a test and check the input meter when the translation plays. A speaker test only checks playback. For English output, select English for transcription. Verify with a recording or a second listener. An empty transcript alone cannot distinguish silence from a recognition error.
+- **Live translation**. Speech Relay only sends synthesized audio after a phrase is confirmed. Silence during the original speech is expected. The displayed milliseconds measure confirmation to the first queued audio block. Network and meeting playback time are excluded.
+- **Permission delay**. If the input was opened while the screen was locked, unlock the Mac and review the receiving app's audio requests. Then reselect the microphone, reopen the Audio panel or reload the meeting preview. Speech Relay cannot grant these permissions for other apps.
+- **No system default input**. On a Mac mini with no physical microphone, Chrome listed the aggregate but produced a synthetic test signal in Zoom Web. Chromium [checks the default input](https://github.com/chromium/chromium/blob/main/media/audio/mac/audio_manager_mac.cc#L639-L641) [before querying the requested device](https://github.com/chromium/chromium/blob/main/media/audio/audio_system_helper.cc#L101-L120). The aggregate could not be the system default on that Mac. Use Zoom desktop for a microphone-free test. Speech Relay never changes the system defaults.
+- **Bluetooth headset**. Opening a [headset microphone](https://support.apple.com/en-us/102217) can change the hardware format and [stop the audio engine](https://developer.apple.com/documentation/avfaudio/avaudioengineconfigurationchangenotification). Speech Relay opens capture first and recovers playback on the same output. It discards interrupted buffers to avoid replaying partial speech. If the device is replaced, check the route and restart. Using the Mac's built-in microphone and headphones for output also avoids a headset microphone switch.
+
 The app keeps its player bound to the physical output for clocking. The tap selects this process only and uses the [muted behavior](https://developer.apple.com/documentation/coreaudio/catapmutebehavior) to route audio away from the speaker. The microphone is never played into the tap directly. If you already have a duplex virtual cable such as BlackHole, you can select it manually instead. Keep other apps and system sounds off that cable.
 
-**Compatibility status.** A second macOS process, AVFoundation and Chrome enumerated the public mono input. Chrome displayed **Speech Relay Mic (Aggregate)**. The test environment timed out opening the input stream. Signal receipt in a conferencing client and remote playback are unverified. Use the pre-call checks above before relying on this route.
+**Verified locally** on an Apple Silicon Mac mini running macOS 26.6.2 with no physical input or external audio driver. Zoom Workplace 7.3.0 recorded and replayed the full English translation of the Korean example in its microphone test. The silent control stayed silent. A forced engine stop before the first translated buffer also recovered in Zoom. Google Meet, a remote participant and a physical Bluetooth headset require separate verification.
 
 ### Optional independent input meter
 
 The **Speech Relay Receiver** download is a separate diagnostic app. It is not needed for meetings. To build it locally, run `./scripts/build-receiver.sh` and open `dist/Speech Relay Receiver.app`. It checks the device identity and composition before opening it and never saves or plays the samples.
 
 1. Turn on Speech Relay Mic in the main app. Click **수신 시작** in the receiver.
-2. Wait for **연결됐습니다** and the 20-second countdown. Then click **예문 송출** in the main app. **신호를 수신했습니다** means the receiver observed a signal. Close the receiver before checking whether Zoom or the browser is reading the device.
-3. If the countdown never starts, check **System Settings > Privacy & Security > Screen & System Audio Recording > System Audio Recording Only** for the receiving app. [Reading a Core Audio tap can require system audio access](https://developer.apple.com/documentation/coreaudio/capturing-system-audio-with-core-audio-taps). The meter does not need screen video. You can stop the attempt or close the window. While macOS is still responding to a cancelled connection the receiver blocks duplicate attempts.
+2. Wait for **연결됐습니다** and the 20-second countdown. Only incoming audio buffers start the countdown. Then click **예문 송출** in the main app. **신호를 수신했습니다** means the receiver observed a signal. Close the receiver before checking whether Zoom or the browser is reading the device.
+3. If the countdown never starts, check **System Settings > Privacy & Security > Screen & System Audio Recording > System Audio Recording Only** for the receiving app. [Reading a Core Audio tap can require system audio access](https://developer.apple.com/documentation/coreaudio/capturing-system-audio-with-core-audio-taps). The meter does not need screen video. The receiver retries a Core Audio IPC timeout once after releasing the old callback. Cancelling prevents a retry. Once the device starts, two seconds without callbacks produces a separate error from twenty seconds of silent audio.
 
 ## Runtime design
 
@@ -93,13 +102,13 @@ RELAY_INTEGRATION=1 RELAY_PUBLIC_MIC_TEST=1 swift test -c release --no-parallel
 
 The default suite checks simulated providers, routes, settings and recorded files. The optional suite needs Korean and English speech assets, the Korean-English translation pack, at least two US English voices and a physical default output. It translates synthesized speech in both directions, compares saved WAV samples with the input and output, recognizes the saved speech in the target language, repeats speech over steady noise and sends silence through the physical output. It does not use the microphone.
 
-The public microphone tests create and remove a real temporary device, verify its stable ID across reconnection and check that the default devices are unchanged. Enabling both flags also sends a translated example and simulates an unexpected device disconnect. Run these tests away from calls with recording apps closed. The meeting checklist above exercises the actual microphone and client separately.
+The public microphone tests create and remove a real temporary device, verify its stable ID across reconnection and check that the default devices are unchanged. Enabling both flags also simulates a connected reader, reader loss and unexpected device removal. The integration tests stop a real playback engine and check recovery and playback receipts. Run these tests away from calls with recording apps closed. The meeting checklist above exercises the actual microphone and client separately.
 
 ## Releases
 
 The [Build Release workflow](.github/workflows/release.yml) follows the manual build and tag publication model used by [9bow/OST](https://github.com/9bow/OST/blob/main/.github/workflows/release.yml). Run it on a branch with publishing off to test and store a workflow artifact. To publish, update the bundle version in `Resources/Info.plist`, add `docs/releases/v<VERSION>.md`, push a matching version tag, and dispatch **Build Release** on that tag with **publish** enabled. The macOS job runs the default tests, builds both apps, checks signatures after extraction and generates checksums. Only the release job can write repository contents.
 
-To reproduce the package checks locally, run `RELEASE_TAG=v0.1.1 ./scripts/package-release.sh`. The archives contain only the app bundles. Session data, generated examples and local preferences stay outside the archives.
+To reproduce the package checks locally, run `RELEASE_TAG=v0.1.2 ./scripts/package-release.sh`. The archives contain only the app bundles. Session data, generated examples and local preferences stay outside the archives.
 
 ## Adding models
 

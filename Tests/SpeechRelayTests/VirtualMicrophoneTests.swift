@@ -18,6 +18,22 @@ struct VirtualMicrophoneTests {
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["RELAY_PUBLIC_MIC_TEST"] == "1"))
+    func publishingAloneDoesNotDeliverAnExample() throws {
+        let model = SessionModel(defaults: MemoryDefaults())
+        model.enableMicrophone()
+        defer { model.shutdown() }
+        let mic = try #require(model.virtualMic)
+        try #require(!mic.isInUse, "Close other microphone listeners before testing")
+        model.start(.meetingExample)
+        #expect(!model.active)
+        #expect(model.message?.contains("시스템 오디오") == true)
+        #expect(model.lines.isEmpty)
+        #expect(model.latency == nil)
+        #expect(model.lastReview == nil)
+        try mic.verify()
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["RELAY_PUBLIC_MIC_TEST"] == "1"))
     func publishStopReopenAndRemove() async throws {
         let defaults = MemoryDefaults()
         let model = SessionModel(defaults: defaults)
@@ -78,8 +94,53 @@ struct VirtualMicrophoneTests {
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["RELAY_PUBLIC_MIC_TEST"] == "1" &&
                    ProcessInfo.processInfo.environment["RELAY_INTEGRATION"] == "1"))
+    func readerLossCancelsExampleWithoutSendingItOnReconnect() async throws {
+        var connected = false
+        let model = SessionModel(defaults: MemoryDefaults(), readerIsRunning: { _ in connected })
+        model.enableMicrophone()
+        defer { model.shutdown() }
+        let mic = try #require(model.virtualMic)
+        try #require(!mic.isInUse, "Close other microphone listeners before testing")
+        model.start(.meetingExample)
+        #expect(model.message == RelayError.noReader.message)
+        connected = true
+        model.checkMicrophone()
+        #expect(!model.active)
+        #expect(model.message == nil)
+
+        // The receiver can go away while speech assets are loading, too.
+        model.start(.meetingExample)
+        try #require(model.active)
+        connected = false
+        model.checkMicrophone()
+        #expect(!model.active)
+        #expect(model.message == RelayError.noReader.message)
+        connected = true
+        model.checkMicrophone()
+        #expect(model.message == nil)
+
+        model.start(.meetingExample)
+        for _ in 0..<200 where model.phase == .preparingExample { try await Task.sleep(for: .milliseconds(50)) }
+        try #require(model.phase == .sendingExample)
+        connected = false
+        model.checkMicrophone()
+        #expect(model.message == RelayError.noReader.message)
+        #expect(!model.active)
+        connected = true
+        model.checkMicrophone()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(model.message == nil)
+        #expect(!model.active)
+        #expect(model.latency == nil)
+        #expect(model.lines.isEmpty)
+        try mic.verify()
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["RELAY_PUBLIC_MIC_TEST"] == "1" &&
+                   ProcessInfo.processInfo.environment["RELAY_INTEGRATION"] == "1"))
     func translatedExampleKeepsThePublicMicUntilShutdown() async throws {
-        let model = SessionModel(defaults: MemoryDefaults())
+        // Exercise real playback without needing a separate authorized client on every test Mac.
+        let model = SessionModel(defaults: MemoryDefaults(), readerIsRunning: { _ in true })
         let root = URL(filePath: "/tmp").appending(path: UUID().uuidString, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
         defer {
@@ -104,7 +165,7 @@ struct VirtualMicrophoneTests {
 
         // Disconnect while the next phrase is still being recognized.
         model.start(.meetingExample)
-        for _ in 0..<100 where model.phase == .preparing { try await Task.sleep(for: .milliseconds(50)) }
+        for _ in 0..<100 where model.phase == .preparingExample { try await Task.sleep(for: .milliseconds(50)) }
         try #require(model.phase == .sendingExample)
         try #require(AudioHardwareDestroyAggregateDevice(mic.device) == noErr)
         for _ in 0..<30 where model.active {

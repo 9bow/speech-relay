@@ -33,6 +33,18 @@ struct AudioDevices: Equatable, Sendable {
         devices.first { $0.object == defaultOutput && $0.isPhysical && $0.hasOutput }
     }
 
+    // A headset can change its name or expose an extra stream when capture starts.
+    func supports(input: AudioDevice? = nil, output: AudioDevice) -> Bool {
+        if let input, !microphones.contains(where: { $0.object == input.object && $0.id == input.id }) {
+            return false
+        }
+        if output.isCable {
+            return output.object != defaultOutput && output.object != alertsOutput &&
+                cables.contains { $0.object == output.object && $0.id == output.id }
+        }
+        return output.isPhysical && preview?.object == output.object && preview?.id == output.id
+    }
+
     private func physicalMicrophone(_ id: String) throws -> AudioDevice {
         guard let input = microphones.first(where: { $0.id == id }) else {
             throw RelayError("마이크를 연결해 주세요.")

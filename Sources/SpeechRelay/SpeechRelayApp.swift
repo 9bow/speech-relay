@@ -148,6 +148,7 @@ struct RelayView: View {
                     Spacer()
                     Text(model.micInUse ? "다른 앱에서 사용 중" : "연결 대기")
                         .font(.callout).foregroundStyle(accent)
+                        .help("가상 마이크를 연 앱이 있는지 표시합니다. 실제 수신 여부는 회의 앱에서 확인하세요.")
                 }
             }
             HStack {
@@ -299,8 +300,16 @@ struct RelayView: View {
             } else {
                 Image(systemName: "waveform").font(.system(size: 28)).foregroundStyle(accent)
                 Text("말하면 여기에 원문과 번역이 표시됩니다.").font(.body.weight(.medium))
-                Text(model.virtualMic == nil ? "마이크 없이도 예문을 미리 들어볼 수 있습니다."
-                     : "Zoom 또는 Meet의 마이크에서 Speech Relay Mic을 선택하세요.").foregroundStyle(.secondary)
+                if model.virtualMic == nil {
+                    Text("마이크 없이도 예문을 미리 들어볼 수 있습니다.").foregroundStyle(.secondary)
+                } else if !model.micInUse && model.devices.defaultInput == 0 {
+                    Text("기본 입력이 없으면 Chrome에서 연결되지 않을 수 있습니다.")
+                    Text("Zoom 데스크톱 > 설정 > 오디오에서 Speech Relay Mic을 선택하세요.")
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text(model.micInUse ? "예문 송출을 누르면 연결된 앱에 번역 음성이 전달됩니다."
+                         : "Zoom 또는 Meet의 마이크에서 Speech Relay Mic을 선택하세요.").foregroundStyle(.secondary)
+                }
             }
         }
     }
@@ -310,12 +319,13 @@ struct RelayView: View {
         case .idle:
             if let message = model.message { return message }
             if model.virtualMic != nil {
-                if !model.micInUse { return "회의 앱에서 마이크를 선택하고 오디오 접근을 허용하세요." }
+                if !model.micInUse { return "회의 앱의 시스템 오디오 권한을 확인하고 마이크 테스트를 시작하세요." }
+                if model.microphoneID.isEmpty { return "실제 마이크 없이 예문을 송출할 수 있습니다." }
                 return model.routeIssue ?? "예문을 송출하거나 통역을 시작하세요."
             }
             return model.routeIssue ?? "회의 앱의 마이크를 위의 번역 음성 출력 장치로 설정하세요."
         case .authorizing: return "마이크 권한을 기다리고 있습니다."
-        case .preparing: return "언어 모델을 준비하고 있습니다. 처음에는 다운로드가 필요할 수 있습니다."
+        case .preparing, .preparingExample: return "언어 모델을 준비하고 있습니다. 처음에는 다운로드가 필요할 수 있습니다."
         case .installing: return "번역 팩을 준비하고 있습니다."
         case .saving: return "구간별 녹음을 저장하고 있습니다."
         case .live, .sendingExample:
@@ -352,8 +362,9 @@ struct RelayView: View {
             } else {
                 if model.virtualMic != nil {
                     Button("예문 송출", systemImage: "waveform") { model.start(.meetingExample) }
-                        .disabled(model.devices.preview == nil)
-                        .help("번역한 예문이 회의 참가자에게 들릴 수 있습니다. 회의 입장 전에 시험하세요.")
+                        .disabled(!model.micInUse || model.devices.preview == nil)
+                        .help(model.micInUse ? "번역한 예문이 회의 참가자에게 들릴 수 있습니다. 회의 입장 전에 시험하세요."
+                              : "회의 앱에서 Speech Relay Mic을 선택하고 마이크 테스트를 시작하세요.")
                 } else {
                     Button("예문 미리 듣기", systemImage: "headphones") { model.start(.example) }
                         .disabled(model.devices.preview == nil)
@@ -374,10 +385,11 @@ struct RelayView: View {
     private var setup: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Zoom과 Google Meet 연결").font(.headline)
-            Text("1. 실제 마이크를 입력으로 선택하고 Speech Relay Mic을 켜세요.")
+            Text("1. Speech Relay Mic을 켜세요. 예문은 실제 마이크 없이도 시험할 수 있습니다.")
             Text("2. Zoom이나 Meet에서 마이크는 Speech Relay Mic으로, 스피커는 이어폰으로 설정하세요.")
-            Text("3. 회의 앱이나 브라우저가 마이크 또는 시스템 오디오 접근을 요청하면 허용하세요.")
-            Text("4. 입장 전에 예문 송출을 눌러 회의 앱의 입력 레벨을 확인한 뒤 통역을 시작하세요.")
+            Text("3. Mac의 잠금을 풀고 회의 앱이나 브라우저의 마이크와 시스템 오디오 접근 요청을 확인하세요. 연결 대기가 계속되면 마이크를 다시 선택하거나 입장 전 화면을 새로 고치세요.")
+            Text("4. 다른 앱에서 사용 중으로 바뀌면 예문 송출을 누르세요. Zoom은 바로 마이크 테스트를 시작해 재생되는 문장을 듣고, Meet은 입장 전 입력 레벨을 확인하세요.")
+            Text("5. 실제 마이크를 입력으로 선택하고 통역을 시작하세요. 문장이 확정된 뒤에만 번역 음성이 나갑니다.")
             Divider()
             Text("중지하면 가상 마이크가 무음으로 유지됩니다. 끄거나 앱을 닫으면 실제 마이크로 전환될 수 있으니 회의 앱에서 먼저 음소거하세요.")
                 .foregroundStyle(.secondary)

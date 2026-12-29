@@ -5,7 +5,7 @@ import Translation
 @MainActor @Observable
 final class SessionModel {
     enum Mode { case example, voiceTest, meeting, meetingExample }
-    enum Phase { case idle, authorizing, preparing, testing, preview, live, sendingExample, installing, saving }
+    enum Phase { case idle, authorizing, preparing, preparingExample, testing, preview, live, sendingExample, installing, saving }
 
     struct Line: Identifiable {
         let id = UUID()
@@ -30,6 +30,7 @@ final class SessionModel {
     private(set) var recordingFolder: URL?
     private(set) var lastReview: URL?
     private let defaults: UserDefaults
+    private let readerIsRunning: (VirtualMicrophone) -> Bool
     private(set) var voices: [String: String]
 
     var voiceID: String { voices[target.rawValue] ?? "" }
@@ -47,10 +48,11 @@ final class SessionModel {
     private var recording: SessionRecording?
     private(set) var saving: Task<URL?, Error>?
     private var task: Task<Void, Never>?
-    private var activeDevices: [AudioDevice] = []
+    private var activeRoute: (input: AudioDevice?, output: AudioDevice)?
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, readerIsRunning: @escaping (VirtualMicrophone) -> Bool = { $0.isInUse }) {
         self.defaults = defaults
+        self.readerIsRunning = readerIsRunning
         voices = defaults.dictionary(forKey: "voices") as? [String: String] ?? [:]
         refresh()
     }
@@ -94,7 +96,12 @@ final class SessionModel {
         guard let virtualMic else { return }
         do {
             try virtualMic.verify()
-            micInUse = virtualMic.isInUse
+            micInUse = readerIsRunning(virtualMic)
+            if micInUse && message == RelayError.noReader.message { message = nil }
+            if !micInUse && (phase == .preparingExample || phase == .sendingExample) {
+                stop()
+                message = RelayError.noReader.message
+            }
         } catch {
             disableMicrophone()
             message = RelayError.deviceChanged.message
@@ -124,10 +131,7 @@ final class SessionModel {
         let updated = AudioDevices.scan()
         if updated != devices { devices = updated }
         if virtualMic != nil { checkMicrophone() }
-        if activeDevices.contains(where: { !updated.devices.contains($0) }) ||
-            (phase == .live && routeIssue != nil) ||
-            ((phase == .preview || phase == .testing || phase == .sendingExample ||
-              (phase == .live && virtualMic != nil)) && updated.preview != activeDevices.first) {
+        if let activeRoute, !updated.supports(input: activeRoute.input, output: activeRoute.output) {
             stop()
             message = RelayError.deviceChanged.message
         }
@@ -181,6 +185,11 @@ final class SessionModel {
             message = "예문을 송출하려면 가상 마이크를 켜세요."
             return
         }
+        // Publishing the device doesn't mean a client has opened its input.
+        guard mode != .meetingExample || micInUse else {
+            message = RelayError.noReader.message
+            return
+        }
         if mode == .meeting, let routeIssue {
             message = routeIssue
             return
@@ -189,7 +198,7 @@ final class SessionModel {
             message = "마이크를 연결해 주세요."
             return
         }
-        phase = .preparing
+        phase = mode == .meetingExample ? .preparingExample : .preparing
         task = Task {
             defer { if !Task.isCancelled { finish() } }
             do {
@@ -206,24 +215,29 @@ final class SessionModel {
                 let voice = try AppleVoice(target, identifier: voiceID)
                 let rate = try await voice.warmUp(target.example)
 
-                let makeInput: () throws -> AudioInput
+                let input: AudioInput
                 let output: AudioDevice
                 if example {
                     let samples = try await Example.make(source)
                     try Task.checkCancellation()
+                    if mode == .meetingExample {
+                        guard let virtualMic else { throw RelayError.deviceChanged }
+                        guard readerIsRunning(virtualMic) else { throw RelayError.noReader }
+                    }
                     guard let speaker = AudioDevices.scan().preview else { throw RelayError.deviceChanged }
-                    activeDevices = [speaker]
+                    activeRoute = (nil, speaker)
                     output = speaker
-                    makeInput = { Example.stream(samples) }
+                    input = Example.stream(samples)
                 } else {
                     try Task.checkCancellation()
                     let current = AudioDevices.scan()
                     let route = try mode == .voiceTest
                         ? current.physicalRoute(microphone: microphoneID)
                         : meetingRoute(current)
-                    activeDevices = [route.output, route.input]
+                    activeRoute = (route.input, route.output)
                     output = route.output
-                    makeInput = { try self.microphone.start(device: route.input) }
+                    // Start the headset's duplex mode before binding the playback engine.
+                    input = try microphone.start(device: route.input)
                 }
                 let player = try Playback(device: output, rate: rate, virtualMic: virtualMic)
                 let relay = Interpreter(recognizer: recognizer, translator: translator, voice: voice,
@@ -236,7 +250,6 @@ final class SessionModel {
                     )
                     recognizer.recording = recording
                 }
-                let input = try makeInput()
                 phase = switch mode {
                 case .example: .preview
                 case .voiceTest: .testing
@@ -255,6 +268,7 @@ final class SessionModel {
     // End local capture before playing the translation so it cannot feed back into recognition.
     func finishTestInput() {
         guard phase == .testing else { return }
+        activeRoute?.input = nil
         microphone.stop()
         phase = .preview
     }
@@ -270,7 +284,7 @@ final class SessionModel {
         microphone.stop()
         interpreter?.stop()
         interpreter = nil
-        activeDevices = []
+        activeRoute = nil
         let pendingDraft = draft
         draft = ""
         task = nil

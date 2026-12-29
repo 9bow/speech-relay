@@ -1,4 +1,4 @@
-import Foundation
+import AVFoundation
 import Testing
 @testable import SpeechRelay
 
@@ -106,6 +106,47 @@ struct AppleIntegrationTests {
         #expect(confirmations.count == 2)
         let first = try #require(confirmations.first)
         #expect(first < .seconds(Double(samples.count) / Double(inputRate)))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func sameDeviceEngineStopBeforeSpeechDoesNotEndTheSession() async throws {
+        let speaker = try #require(AudioDevices.scan().preview)
+        let engine = AVAudioEngine()
+        let output = try Playback(device: speaker, rate: 22_050, engine: engine)
+        defer { output.stop() }
+        let silence = VoiceBlock(samples: Array(repeating: 0, count: 1024), rate: 22_050)
+        var played = 0
+        for _ in 0..<2 {
+            // A headset can switch hardware formats after capture opens or between lines.
+            engine.stop()
+            try #require(!engine.isRunning)
+            try await output.enqueue(silence) { played += 1 }
+            try await output.drain()
+            #expect(engine.isRunning)
+            #expect(engine.outputNode.auAudioUnit.deviceID == speaker.object)
+        }
+        #expect(played == 2)
+        output.stop()
+        await #expect(throws: RelayError.deviceChanged) { try await output.enqueue(silence) }
+        #expect(!engine.isRunning)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func restartingTheEngineDoesNotAcknowledgeDiscardedAudio() async throws {
+        let speaker = try #require(AudioDevices.scan().preview)
+        let engine = AVAudioEngine()
+        let output = try Playback(device: speaker, rate: 22_050, engine: engine)
+        defer { output.stop() }
+        var played = [Int]()
+        try await output.enqueue(VoiceBlock(samples: Array(repeating: 0, count: 11_025), rate: 22_050)) {
+            played.append(1)
+        }
+        engine.stop()
+        try await output.enqueue(VoiceBlock(samples: Array(repeating: 0, count: 1024), rate: 22_050)) {
+            played.append(2)
+        }
+        try await output.drain()
+        #expect(played == [2])
     }
 
     @Test(.timeLimit(.minutes(1)))

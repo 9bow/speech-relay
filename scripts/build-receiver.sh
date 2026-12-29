@@ -2,8 +2,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 app="dist/Speech Relay Receiver.app"
+swift build -c release --product Receiver -Xswiftc -warnings-as-errors "$@"
+bin="$(swift build -c release "$@" --show-bin-path)"
 mkdir -p "$app/Contents/MacOS"
-swiftc -parse-as-library -swift-version 6 -O -warnings-as-errors Tools/Receiver.swift -o "$app/Contents/MacOS/Receiver"
+cp "$bin/Receiver" "$app/Contents/MacOS/"
 cp Tools/Receiver.plist "$app/Contents/Info.plist"
 version="$(plutil -extract CFBundleShortVersionString raw Resources/Info.plist)"
 plutil -insert CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"

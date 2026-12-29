@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-swift build -c release "$@"
+swift build -c release --product SpeechRelay "$@"
 bin="$(swift build -c release "$@" --show-bin-path)"
 app="dist/Speech Relay.app"
 contents="$app/Contents"

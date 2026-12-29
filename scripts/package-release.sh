@@ -9,7 +9,7 @@ if [[ -n "${RELEASE_TAG:-}" && "$RELEASE_TAG" != "v$version" ]]; then
 fi
 
 scripts/build.sh "$@"
-scripts/build-receiver.sh
+scripts/build-receiver.sh "$@"
 stage="$(mktemp -d /private/tmp/speech-relay-package.XXXXXXXX)"
 trap 'rm -rf "$stage"' EXIT
 cd dist
