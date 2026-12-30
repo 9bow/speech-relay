@@ -20,17 +20,17 @@ struct ModelPickerView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            card("음성 인식 및 받아쓰기", icon: "waveform", id: selection.recognition.rawValue,
+            card(ui("음성 인식 및 받아쓰기"), icon: "waveform", id: selection.recognition.rawValue,
                  status: speech, detail: speechDetail) {
-                Picker("받아쓰기 모델", selection: $selection.recognition) {
+                Picker(ui("받아쓰기 모델"), selection: $selection.recognition) {
                     ForEach(RecognitionModel.allCases, id: \.self) { item in
                         Text(item.title).tag(item).disabled(item.isMLX && model.source.mlxLanguage == nil)
                     }
                 }
             }
-            card("번역", icon: "character.bubble", id: selection.translation.rawValue,
+            card(ui("번역"), icon: "character.bubble", id: selection.translation.rawValue,
                  status: translation, detail: translationDetail) {
-                Picker("번역 모델", selection: $selection.translation) {
+                Picker(ui("번역 모델"), selection: $selection.translation) {
                     ForEach(TranslationModel.allCases, id: \.self) { item in
                         Text(item.title).tag(item)
                             .disabled((item.isMLX && (model.source.mlxLanguage == nil || model.target.mlxLanguage == nil))
@@ -39,10 +39,10 @@ struct ModelPickerView: View {
                 }
             }
             HStack {
-                Text("MLX 지원 언어  한국어, 영어, 일본어, 중국어")
+                Text(ui("MLX 지원 언어  한국어, 영어, 일본어, 중국어"))
                 Spacer()
                 if let notices = Bundle.main.url(forResource: "ThirdPartyNotices", withExtension: "txt") {
-                    Button("라이선스 보기") { NSWorkspace.shared.open(notices) }.buttonStyle(.link)
+                    Button(ui("라이선스 보기")) { NSWorkspace.shared.open(notices) }.buttonStyle(.link)
                 }
             }.font(.callout).foregroundStyle(.secondary)
         }
@@ -52,21 +52,21 @@ struct ModelPickerView: View {
             translation = .checking
             await refresh()
         }
-        .alert(pending == .delete ? "모델을 삭제할까요?" : "MLX 모델 다운로드",
+        .alert(pending == .delete ? ui("모델을 삭제할까요?") : ui("MLX 모델 다운로드"),
                isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
                presenting: pending) { operation in
-            Button("취소", role: .cancel) {}
+            Button(ui("취소"), role: .cancel) {}
             if operation == .delete {
-                Button("삭제", role: .destructive) { run(.delete) }
+                Button(ui("삭제"), role: .destructive) { run(.delete) }
             } else {
-                Button("동의하고 다운로드") { run(.download) }
+                Button(ui("동의하고 다운로드")) { run(.download) }
             }
         } message: { operation in
             if let item = model.library.descriptor(activeID) {
                 let size = ByteCountFormatter.string(fromByteCount: item.downloadBytes, countStyle: .file)
                 Text(operation == .delete
-                     ? "\(item.id) (\(size))\n다시 사용하려면 다운로드해야 합니다. 저장한 녹음과 문서는 유지됩니다."
-                     : "\(item.id) (\(size))\nHugging Face에서 모델 파일을 받습니다. Apache License 2.0이 적용됩니다. 음성, 대화문, 키워드는 전송하지 않습니다.")
+                     ? "\(item.id) (\(size))\n" + ui("다시 사용하려면 다운로드해야 합니다. 저장한 녹음과 문서는 유지됩니다.")
+                     : "\(item.id) (\(size))\n" + ui("Hugging Face에서 모델 파일을 받습니다. Apache License 2.0이 적용됩니다. 음성, 대화문, 키워드는 전송하지 않습니다."))
             }
         }
         .translationTask(installation) { @Sendable session in
@@ -82,17 +82,17 @@ struct ModelPickerView: View {
 
     private var speechDetail: String {
         switch selection.recognition {
-        case .speech: "기본 모델입니다. 한국어는 문장 경계와 단어 시간을 함께 확인합니다."
-        case .dictation: "이름과 전문 용어가 자주 나오면 키워드 탭에서 인식 힌트를 추가하세요."
-        default: "말이 잠시 멈추면 키워드를 반영해 받아쓰기를 확정합니다."
+        case .speech: ui("기본 모델입니다. 한국어는 문장 경계와 단어 시간을 함께 확인합니다.")
+        case .dictation: ui("이름과 전문 용어가 자주 나오면 키워드 탭에서 인식 힌트를 추가하세요.")
+        default: ui("말이 잠시 멈추면 키워드를 반영해 받아쓰기를 확정합니다.")
         }
     }
 
     private var translationDetail: String {
         switch selection.translation {
-        case .lowLatency: "통역 지연을 줄이는 데 적합한 기본 모델입니다."
-        case .highFidelity: "Apple Intelligence를 사용할 수 없으면 Apple이 저지연 번역을 사용합니다."
-        default: "실험용 모델입니다. 회의 전 예문으로 번역 품질과 속도를 확인하세요."
+        case .lowLatency: ui("통역 지연을 줄이는 데 적합한 기본 모델입니다.")
+        case .highFidelity: ui("Apple Intelligence를 사용할 수 없으면 Apple이 저지연 번역을 사용합니다.")
+        default: ui("실험용 모델입니다. 회의 전 예문으로 번역 품질과 속도를 확인하세요.")
         }
     }
 
@@ -105,11 +105,11 @@ struct ModelPickerView: View {
                 if busy && activeID == id {
                     ProgressView().controlSize(.small)
                     if let progress {
-                        Text(progress.phase == .verifying ? "검증 중" : "다운로드 중")
+                        Text(progress.phase == .verifying ? ui("검증 중") : ui("다운로드 중"))
                         ProgressView(value: Double(progress.completedBytes), total: Double(progress.totalBytes))
                             .frame(width: 108)
-                        Button("중단") { transfer?.cancel() }
-                    } else { Text("처리 중") }
+                        Button(ui("중단")) { transfer?.cancel() }
+                    } else { Text(ui("처리 중")) }
                 } else {
                     controls(id, status)
                 }
@@ -127,22 +127,22 @@ struct ModelPickerView: View {
         switch status {
         case .checking: ProgressView().controlSize(.small)
         case .ready:
-            Label("사용 가능", systemImage: "checkmark.circle.fill").foregroundStyle(.secondary)
+            Label(ui("사용 가능"), systemImage: "checkmark.circle.fill").foregroundStyle(.secondary)
             if let folder = model.library.installed(id) {
-                Button("폴더 열기") { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
-                Button("삭제...") { activeID = id; pending = .delete }.disabled(busy)
+                Button(ui("폴더 열기")) { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
+                Button(ui("삭제...")) { activeID = id; pending = .delete }.disabled(busy)
             }
         case .missing:
             if let item = model.library.descriptor(id) {
                 Text(ByteCountFormatter.string(fromByteCount: item.downloadBytes, countStyle: .file))
                     .foregroundStyle(.secondary)
             }
-            Button("다운로드", systemImage: "arrow.down.circle") {
+            Button(ui("다운로드"), systemImage: "arrow.down.circle") {
                 activeID = id
                 if model.library.descriptor(id) != nil { pending = .download }
                 else { run(.download) }
             }.disabled(busy)
-        case .unavailable: Text("지원하지 않음").foregroundStyle(.secondary)
+        case .unavailable: Text(ui("지원하지 않음")).foregroundStyle(.secondary)
         }
     }
 
@@ -204,7 +204,7 @@ struct ModelPickerView: View {
     private func finish(_ failure: Error?, deleting: Bool = false) async {
         if failure is CancellationError {
             model.note(.downloadCancelled, models: selection)
-            error = "다운로드를 중단했습니다. 다시 누르면 받은 파일부터 확인합니다."
+            error = ui("다운로드를 중단했습니다. 다시 누르면 받은 파일부터 확인합니다.")
         } else if let failure {
             model.note(deleting ? .failed : .downloadFailed, models: selection, error: failure)
             error = failure.localizedDescription

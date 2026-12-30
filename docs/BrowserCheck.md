@@ -20,6 +20,16 @@ Open `Guide/index.html` in the extracted kit for illustrated steps in Korean. Th
 5. If speech is missing, use **2. 음성 처리 끄고 시험** only as a comparison. It has no effect on Meet. A periodic tone warrants checking the default input and restarting the browser. If you still see **(Aggregate)** after installation, check that the Mac restarted and the app shows the driver label.
 6. Close the test page and Receiver. In Google Meet's pre-join screen, choose the named **Speech Relay Mic** again. Allow microphone access for the site. Leave normal processing enabled. Send the example and check the meter while the translated sentence plays. A remote listener or an authorized recording is needed to verify end-to-end delivery in a call.
 
+## Troubleshooting silent Aggregate input in Dia
+
+If Chrome receives speech but Dia records silence, check the receiving browser's system audio permission. The temporary Aggregate uses a process tap. Microphone access and the app's **다른 앱에서 사용 중** indicator alone do not establish that Dia receives audio.
+
+1. Leave the call and save your work. Open **System Settings > Privacy & Security > Screen & System Audio Recording**.
+2. Check **System Audio Recording Only** even if Dia is enabled in the upper list. This grants access to other apps' audio. If you approve that access, use the lower list's add button to add Dia and enable it.
+3. Quit and reopen Dia, reselect **Speech Relay Mic (Aggregate)** and repeat the default browser check. Listen for the English sentence, then verify it from a second device in a test call.
+
+On macOS 26.5.1 with Dia 1.63.0, simultaneous recordings contained English in Chrome and only zeros in Dia, even with Dia's processing disabled. After adding Dia to the audio-only list and restarting it, both browsers captured the sentence with default processing. A listener on a phone also confirmed the Meet audio. The test did not isolate the permission change from the restart.
+
 ## Remove the optional driver
 
 Quit audio apps and close meetings first. In Finder use **Go > Go to Folder** and open `/Library/Audio/Plug-Ins/HAL`. Move only **SpeechRelay.driver** to the Trash with administrator approval. Restart the Mac and check your default input. Without the driver the app uses the temporary aggregate again.

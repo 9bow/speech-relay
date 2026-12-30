@@ -9,9 +9,9 @@ enum PhononSpeaker: String, CaseIterable {
     var id: String { "phonon-31m-en/\(rawValue)" }
     var label: String {
         switch self {
-        case .zoey: "Zoey (미국)"
-        case .easton: "Easton (미국)"
-        case .maeve: "Maeve (영국)"
+        case .zoey: ui("Zoey (미국)")
+        case .easton: ui("Easton (미국)")
+        case .maeve: ui("Maeve (영국)")
         }
     }
 }

@@ -159,6 +159,6 @@ final class VirtualMicrophone {
     }
 
     private static func check(_ status: OSStatus) throws {
-        guard status == noErr else { throw RelayError("가상 마이크를 구성하지 못했습니다. 오디오 오류 \(status)") }
+        guard status == noErr else { throw RelayError(ui("가상 마이크를 구성하지 못했습니다. 오디오 오류") + " \(status)") }
     }
 }

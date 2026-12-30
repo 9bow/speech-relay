@@ -17,13 +17,13 @@
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.4.0</string>
+    <string>0.5.0</string>
     <key>CFBundleVersion</key>
-    <string>9</string>
+    <string>10</string>
     <key>LSMinimumSystemVersion</key>
     <string>26.0</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>통역이나 내 목소리 테스트를 시작하면 선택한 마이크로 말소리를 받아 번역합니다.</string>
+    <string>통역과 목소리 테스트에 선택한 마이크를 사용합니다. 직접 녹음하면 목소리 복제용 음성을 이 Mac에서 녹음합니다.</string>
     <key>NSAudioCaptureUsageDescription</key>
     <string>회의용 마이크를 켜면 이 앱에서 합성한 음성을 Speech Relay Mic으로 보냅니다.</string>
     <key>NSSpeechRecognitionUsageDescription</key>

@@ -9,8 +9,8 @@ struct PhononTests {
     @Test func defaultAndSavedVoicesAreLanguageSpecific() throws {
         let store = MemoryDefaults()
         let model = SessionModel(defaults: store, phononPack: pack)
-        #expect(model.voiceID == PhononSpeaker.zoey.id)
-        #expect(try model.outputVoice(identifier: model.voiceID).identity.id == PhononSpeaker.zoey.id)
+        #expect(model.voiceID.isEmpty)
+        #expect(try model.outputVoice(identifier: PhononSpeaker.zoey.id).identity.id == PhononSpeaker.zoey.id)
         model.applySettings(voiceID: PhononSpeaker.easton.id, recordingFolder: nil)
         let reopened = SessionModel(defaults: store, phononPack: pack)
         #expect(reopened.voiceID == PhononSpeaker.easton.id)

@@ -16,3 +16,9 @@ Speech Relay uses the OSTCore, OSTDownloader and OSTMLX libraries from
 Speech Relay does not ship downloaded MLX weights or use speaker diarization.
 The following OST license and upstream notices cover those libraries.
 https://github.com/9bow/OST/tree/v0.3.9
+
+CosyVoiceTTS from soniqo/speech-swift (Apache License 2.0)
+https://github.com/soniqo/speech-swift/tree/6c4f029837462f0277d71b5258d6a47c54a62c88
+Optional models downloaded separately (Apache License 2.0):
+https://huggingface.co/aufklarer/CosyVoice3-0.5B-MLX-8bit-full
+https://huggingface.co/aufklarer/CamPlusPlus-Speaker-CoreML

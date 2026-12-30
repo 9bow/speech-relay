@@ -62,6 +62,6 @@ final class Microphone {
     }
 
     private func check(_ status: OSStatus) throws {
-        guard status == noErr else { throw RelayError("마이크를 열지 못했습니다. 오디오 오류 \(status)") }
+        guard status == noErr else { throw RelayError(ui("마이크를 열지 못했습니다. 오디오 오류") + " \(status)") }
     }
 }

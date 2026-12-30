@@ -57,28 +57,11 @@ struct CosyVoiceTests {
         #expect(reference.transcript == nil)
     }
 
-    @Test func workerOutputIsBoundedAndRejectsTruncatedOrInvalidAudio() async throws {
-        func read(_ samples: [Float], expected: UInt32) async throws -> [Int] {
-            let pipe = Pipe()
-            let (stream, sink) = AsyncThrowingStream.makeStream(of: VoiceBlock.self)
-            var data = withUnsafeBytes(of: expected) { Data($0) }
-            samples.withUnsafeBytes { data.append(contentsOf: $0) }
-            try pipe.fileHandleForWriting.write(contentsOf: data)
-            try pipe.fileHandleForWriting.close()
-            try CosyVoice.receive(pipe.fileHandleForReading, sink: sink)
-            sink.finish()
-            var sizes = [Int]()
-            for try await block in stream {
-                #expect(block.rate == 24_000)
-                sizes.append(block.samples.count)
-            }
-            return sizes
-        }
-        let sizes = try await read(Array(repeating: 0.2, count: 1921), expected: 1921)
-        #expect(sizes == [1920, 1])
-        await #expect(throws: RelayError.cosy) { try await read([.nan], expected: 1) }
-        await #expect(throws: RelayError.cosy) { try await read([0], expected: 3) }
-        await #expect(throws: RelayError.cosy) { try await read([], expected: 0) }
+    @Test func missingWeightsFailOfflineVerification() throws {
+        let pack = CosyPack(root: URL(filePath: "/tmp").appending(path: UUID().uuidString))
+        #expect(!pack.ready)
+        #expect(throws: RelayError.cosy) { try pack.verify() }
+        #expect(!FileManager.default.fileExists(atPath: pack.root.path))
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["RELAY_COSY_ROOT"] != nil))
@@ -114,6 +97,8 @@ struct CosyVoiceTests {
             }
             file.close()
         }
+        model.source = .english
+        model.target = .korean
         let clone = try model.outputVoice(identifier: CosyVoice.personal, reference: url)
         defer { clone.stop() }
         #expect(try await clone.warmUp(Language.korean.example) == 24_000)

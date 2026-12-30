@@ -45,7 +45,7 @@ while read -r hash file; do
     phonon+=("$resources/Phonon/$file")
 done < ../scripts/phonon.sha256
 package_bundle 'Speech Relay.app' SpeechRelay 'Speech Relay.app/Contents/Resources/AppIcon.icns' \
-    "$resources/CosyVoice.py" "$resources/ModelCatalog.json" "$resources/mlx-swift_Cmlx.bundle/default.metallib" \
+    "$resources/en.lproj/Localizable.strings" "$resources/ja.lproj/Localizable.strings" "$resources/zh-Hans.lproj/Localizable.strings" "$resources/ModelCatalog.json" "$resources/mlx-swift_Cmlx.bundle/default.metallib" \
     "$resources/Guide/index.html" "$resources/Guide/"*.png \
     "$resources/BrowserCheck.html" "$resources/ThirdPartyNotices.txt" "$resources/SpeechRelay-Mic.pkg" "${phonon[@]}"
 cmp "$stage/check/$resources/SpeechRelay-Mic.pkg" "SpeechRelay-Mic-$version-macos-arm64.pkg"

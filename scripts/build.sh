@@ -11,7 +11,9 @@ mkdir -p "$contents/MacOS" "$contents/Resources"
 cp "$bin/SpeechRelay" "$contents/MacOS/"
 cp Resources/Info.plist "$contents/"
 cp Resources/BrowserCheck.html "$contents/Resources/"
-cp Resources/CosyVoice.py "$contents/Resources/"
+cp -R Resources/*.lproj "$contents/Resources/"
+# Remove the obsolete helper from incremental app builds.
+rm -f "$contents/Resources/CosyVoice.py"
 resources="$contents/Resources"
 mkdir -p "$resources/Guide" "$resources/mlx-swift_Cmlx.bundle"
 cp docs/guide/index.html docs/guide/*.png "$resources/Guide/"
@@ -26,7 +28,7 @@ test -s "$resources/mlx-swift_Cmlx.bundle/default.metallib"
 ost="$bin/OST_OSTCore.bundle"
 # SwiftPM checks this file out read-only. Allow a subsequent build in the same dist folder.
 install -m 0644 "$ost/ModelCatalog.json" "$resources/ModelCatalog.json"
-cat Resources/ThirdPartyNotices.txt "$buildRoot/checkouts/OST/LICENSE" \
+cat Resources/ThirdPartyNotices.txt "$buildRoot/checkouts/speech-swift/LICENSE" "$buildRoot/checkouts/OST/LICENSE" \
     "$ost/ThirdPartyNotices.txt" "$ost/NVIDIA-Open-Model.txt" > "$resources/ThirdPartyNotices.txt"
 scripts/build-driver.sh
 version="$(plutil -extract CFBundleShortVersionString raw Resources/Info.plist)"

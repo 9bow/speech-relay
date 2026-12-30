@@ -7,12 +7,13 @@ final class Playback: AudioOutput {
     private let device: AudioDevice
     private let virtualMic: VirtualMicrophone?
     private let format: AVAudioFormat
+    private let pendingLimit: Int
     private var pending = 0
     private var generation = 0
     private var stopped = false
 
     init(device: AudioDevice, rate: Double, virtualMic: VirtualMicrophone? = nil,
-         engine: AVAudioEngine = AVAudioEngine()) throws {
+         speed: Double = 1, engine: AVAudioEngine = AVAudioEngine()) throws {
         self.engine = engine
         self.device = device
         self.virtualMic = virtualMic
@@ -24,11 +25,20 @@ final class Playback: AudioOutput {
             throw RelayError.audioFormat
         }
         format = mono
+        pendingLimit = Int(rate * speed * 0.45)
         let unit = engine.outputNode.auAudioUnit
         try unit.setDeviceID(device.object)
         guard unit.deviceID == device.object else { throw RelayError.deviceChanged }
         engine.attach(player)
-        engine.connect(player, to: engine.mainMixerNode, format: mono)
+        if speed == 1 {
+            engine.connect(player, to: engine.mainMixerNode, format: mono)
+        } else {
+            let tempo = AVAudioUnitTimePitch()
+            tempo.rate = Float(speed)
+            engine.attach(tempo)
+            engine.connect(player, to: tempo, format: mono)
+            engine.connect(tempo, to: engine.mainMixerNode, format: mono)
+        }
         try engine.start()
         guard unit.deviceID == device.object else {
             engine.stop()
@@ -39,7 +49,7 @@ final class Playback: AudioOutput {
     func enqueue(_ block: VoiceBlock, played: Played? = nil) async throws {
         try Task.checkCancellation()
         // Keep a small playout buffer, without queuing minutes of stale speech.
-        while engine.isRunning && pending > Int(block.rate * 0.45) {
+        while engine.isRunning && pending > pendingLimit {
             try await Task.sleep(for: .milliseconds(15))
         }
         guard !stopped else { throw RelayError.deviceChanged }

@@ -11,6 +11,22 @@ final class MemoryDefaults: UserDefaults {
 
 @MainActor
 struct RecordingTests {
+    @Test func playbackSpeedFollowsOutputLanguage() {
+        let store = MemoryDefaults()
+        let model = SessionModel(defaults: store)
+        #expect(model.voiceSpeed == 1)
+        model.applySettings(voiceID: "", recordingFolder: nil, speed: 1.5)
+        model.target = .japanese
+        #expect(model.voiceSpeed == 1)
+        model.applySettings(voiceID: "", recordingFolder: nil, speed: 0.75)
+        let reopened = SessionModel(defaults: store)
+        #expect(reopened.voiceSpeed == 1.5)
+        reopened.target = .japanese
+        #expect(reopened.voiceSpeed == 0.75)
+        reopened.applySettings(voiceID: "", recordingFolder: nil, speed: 1)
+        #expect(reopened.voiceSpeed == 1)
+    }
+
     @Test func onlyVoiceSelectionPersistsAcrossLaunches() {
         let store = MemoryDefaults()
         let model = SessionModel(defaults: store)

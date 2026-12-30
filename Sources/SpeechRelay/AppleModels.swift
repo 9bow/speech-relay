@@ -68,8 +68,8 @@ final class AppleVoice: OutputVoice {
 
     static func label(_ voice: AVSpeechSynthesisVoice) -> String {
         switch voice.quality {
-        case .enhanced: "\(voice.name) (고품질)"
-        case .premium: "\(voice.name) (프리미엄)"
+        case .enhanced: voice.name + " (" + ui("고품질") + ")"
+        case .premium: voice.name + " (" + ui("프리미엄") + ")"
         default: voice.name
         }
     }

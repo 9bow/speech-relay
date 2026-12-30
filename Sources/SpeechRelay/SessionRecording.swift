@@ -199,7 +199,7 @@ final class ReviewClip {
         return task
     }
 
-    private nonisolated static func wav<T>(_ samples: [T], rate: Double, format: AVAudioCommonFormat,
+    nonisolated static func wav<T>(_ samples: [T], rate: Double, format: AVAudioCommonFormat,
                                             to url: URL) throws {
         guard let mono = AVAudioFormat(commonFormat: format, sampleRate: rate, channels: 1, interleaved: true),
               let buffer = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: AVAudioFrameCount(samples.count))

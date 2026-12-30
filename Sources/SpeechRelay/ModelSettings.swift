@@ -28,8 +28,8 @@ enum TranslationModel: String, CaseIterable, Sendable {
 
     var title: String {
         switch self {
-        case .lowLatency: "Apple 번역 - 저지연"
-        case .highFidelity: "Apple 번역 - 고품질 우선"
+        case .lowLatency: ui("Apple 번역 - 저지연")
+        case .highFidelity: ui("Apple 번역 - 고품질 우선")
         case .qwenSmall: "Qwen3 0.6B 4-bit (MLX)"
         case .qwenLarge: "Qwen3 1.7B 4-bit (MLX)"
         }
@@ -64,13 +64,13 @@ struct ModelSettings: Equatable, Sendable {
 
     func issue(source: Language, target: Language) -> String? {
         if recognition.isMLX && source.mlxLanguage == nil {
-            return "Qwen3 받아쓰기는 한국어, 영어, 일본어, 중국어를 지원합니다."
+            return ui("Qwen3 받아쓰기는 한국어, 영어, 일본어, 중국어를 지원합니다.")
         }
         if translation.isMLX && (source.mlxLanguage == nil || target.mlxLanguage == nil) {
-            return "Qwen3 번역은 한국어, 영어, 일본어, 중국어 사이에서 사용할 수 있습니다."
+            return ui("Qwen3 번역은 한국어, 영어, 일본어, 중국어 사이에서 사용할 수 있습니다.")
         }
         if translation == .highFidelity && !TranslationModel.supportsHighFidelity {
-            return "고품질 우선 번역은 macOS 26.4 이상에서 사용할 수 있습니다."
+            return ui("고품질 우선 번역은 macOS 26.4 이상에서 사용할 수 있습니다.")
         }
         return nil
     }

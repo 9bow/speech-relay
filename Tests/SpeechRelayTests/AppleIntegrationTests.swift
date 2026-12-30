@@ -5,6 +5,26 @@ import Testing
 @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["RELAY_INTEGRATION"] == "1"))
 @MainActor
 struct AppleIntegrationTests {
+    @Test(.timeLimit(.minutes(1)))
+    func playbackSpeedChangesDuration() async throws {
+        let speaker = try #require(AudioDevices.scan().preview)
+        let silence = VoiceBlock(samples: Array(repeating: 0, count: 24_000), rate: 24_000)
+        var times = [Duration]()
+        for speed in [0.75, 1, 1.5] {
+            let engine = AVAudioEngine()
+            let output = try Playback(device: speaker, rate: silence.rate, speed: speed, engine: engine)
+            defer { output.stop() }
+            let units = engine.attachedNodes.compactMap { $0 as? AVAudioUnitTimePitch }
+            #expect(units.map(\.rate) == (speed == 1 ? [] : [Float(speed)]))
+            let start = ContinuousClock.now
+            try await output.enqueue(silence)
+            try await output.drain()
+            times.append(start.duration(to: .now))
+        }
+        print("Playback durations at 0.75, 1 and 1.5", times)
+        #expect(times[0] > times[1] && times[1] > times[2])
+    }
+
     @Test(.timeLimit(.minutes(1)), arguments: [Language.korean, .english])
     func translatedSpeechRoundTrip(source: Language) async throws {
         let target: Language = source == .korean ? .english : .korean

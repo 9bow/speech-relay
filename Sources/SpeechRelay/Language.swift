@@ -12,7 +12,7 @@ enum Language: String, Identifiable, CaseIterable, Sendable {
     var id: String { rawValue }
     var locale: Locale { Locale(identifier: rawValue) }
     var name: String {
-        Locale(identifier: "ko").localizedString(forLanguageCode: String(rawValue.prefix(2))) ?? rawValue
+        AppLanguage.current.locale.localizedString(forLanguageCode: String(rawValue.prefix(2))) ?? rawValue
     }
 
     var example: String {
@@ -29,9 +29,10 @@ enum Language: String, Identifiable, CaseIterable, Sendable {
 }
 
 struct RelayError: LocalizedError, Equatable {
-    let message: String
+    private let key: String
+    var message: String { ui(key) }
 
-    init(_ message: String) { self.message = message }
+    init(_ message: String) { self.key = message }
     var errorDescription: String? { message }
 
     static let overload = RelayError("처리가 밀려 송출을 중지했습니다. 잠시 후 다시 시작해 주세요.")

@@ -39,18 +39,24 @@ final class SessionModel {
     private let readerIsRunning: (VirtualMicrophone) -> Bool
     private let phononPack: URL?
     private(set) var voices: [String: String]
+    private var voiceSpeeds: [String: Double]
+    static let speedRange = 0.75...1.5
+    var voiceSpeed: Double {
+        guard let speed = voiceSpeeds[target.rawValue], Self.speedRange.contains(speed) else { return 1 }
+        return speed
+    }
 
     var supportsPhonon: Bool { target == .english && phononPack != nil }
-    var voiceID: String { voices[target.rawValue] ?? (supportsPhonon ? PhononSpeaker.zoey.id : "") }
+    var voiceID: String { voices[target.rawValue] ?? "" }
 
-    var cosyPack: CosyPack { CosyPack(root: library.root.appending(path: "CosyVoice3-v1")) }
+    var cosyPack: CosyPack { CosyPack(root: library.root.appending(path: "CosyVoice3-MLX-v2")) }
     var hasPresets: Bool { phononPack != nil }
     var referenceKey: String { "cosyReference." + target.rawValue }
     var referenceURL: URL? { defaults.string(forKey: referenceKey).map { URL(filePath: $0) } }
 
     func outputVoice(identifier: String, reference: URL? = nil) throws -> any OutputVoice {
         if identifier.hasPrefix("cosyvoice3/") {
-            return try CosyVoice(pack: cosyPack, id: identifier, phonon: phononPack, recording: reference ?? referenceURL)
+            return try CosyVoice(pack: cosyPack, id: identifier, phonon: phononPack, recording: reference ?? referenceURL, source: source, target: target)
         }
         if let speaker = PhononSpeaker.allCases.first(where: { $0.id == identifier }) {
             guard target == .english, let phononPack else { throw RelayError.phonon }
@@ -60,8 +66,13 @@ final class SessionModel {
     }
 
     func applySettings(voiceID: String, recordingFolder: URL?, models: ModelSettings? = nil,
-                       saveAudio: Bool = true, saveText: Bool = false, reference: URL? = nil) {
+                       saveAudio: Bool = true, saveText: Bool = false, reference: URL? = nil,
+                       speed: Double? = nil) {
         guard !active else { return }
+        if let speed, Self.speedRange.contains(speed) {
+            voiceSpeeds[target.rawValue] = speed
+            defaults.set(voiceSpeeds, forKey: "voiceSpeeds")
+        }
         if let models {
             models.store(in: &modelChoices, source: source, target: target)
             defaults.set(modelChoices, forKey: "modelChoices")
@@ -109,6 +120,7 @@ final class SessionModel {
         self.phononPack = phononPack
         self.readerIsRunning = readerIsRunning
         voices = defaults.dictionary(forKey: "voices") as? [String: String] ?? [:]
+        voiceSpeeds = defaults.dictionary(forKey: "voiceSpeeds") as? [String: Double] ?? [:]
         refresh()
     }
 
@@ -173,7 +185,7 @@ final class SessionModel {
 
     var active: Bool { phase != .idle }
     var routeIssue: String? {
-        if cableID.isEmpty && virtualMic == nil { return "회의에 연결하려면 가상 마이크를 켜세요." }
+        if cableID.isEmpty && virtualMic == nil { return ui("회의에 연결하려면 가상 마이크를 켜세요.") }
         do {
             _ = try meetingRoute(devices)
             return nil
@@ -242,11 +254,11 @@ final class SessionModel {
         let example = mode == .example || mode == .meetingExample
         let local = mode == .example || mode == .voiceTest
         guard !local || virtualMic == nil else {
-            message = "이 Mac에서 미리 들으려면 먼저 가상 마이크를 끄세요."
+            message = ui("이 Mac에서 미리 들으려면 먼저 가상 마이크를 끄세요.")
             return
         }
         guard mode != .meetingExample || virtualMic != nil else {
-            message = "예문을 송출하려면 가상 마이크를 켜세요."
+            message = ui("예문을 송출하려면 가상 마이크를 켜세요.")
             return
         }
         // Publishing the device doesn't mean a client has opened its input.
@@ -260,7 +272,7 @@ final class SessionModel {
             return
         }
         if mode == .voiceTest && microphoneID.isEmpty {
-            message = "마이크를 연결해 주세요."
+            message = ui("마이크를 연결해 주세요.")
             return
         }
         let selection = models
@@ -314,7 +326,7 @@ final class SessionModel {
                     // Start the headset's duplex mode before binding the playback engine.
                     input = try microphone.start(device: route.input)
                 }
-                let player = try Playback(device: output, rate: rate, virtualMic: virtualMic)
+                let player = try Playback(device: output, rate: rate, virtualMic: virtualMic, speed: voiceSpeed)
                 let relay = Interpreter(recognizer: recognizer, translator: translator, voice: voice,
                                         output: player)
                 interpreter = relay
@@ -380,7 +392,7 @@ final class SessionModel {
                 if let page = try await save.value { lastReview = page }
             } catch {
                 note(.saveFailed, error: error)
-                message = "기록을 저장하지 못했습니다. \(error.localizedDescription)"
+                message = ui("기록을 저장하지 못했습니다.") + " " + error.localizedDescription
             }
             phase = .idle
             saving = nil

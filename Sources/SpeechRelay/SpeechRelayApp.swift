@@ -5,13 +5,21 @@ import Translation
 struct SpeechRelayApp: App {
     @NSApplicationDelegateAdaptor(RelayDelegate.self) private var delegate
 
+    @State private var showingSettings = false
+    @AppStorage("appLanguage") private var appLanguage = AppLanguage.system
+
     var body: some Scene {
         Window("Speech Relay", id: "main") {
-            RelayView(model: delegate.model)
+            RelayView(model: delegate.model, showingSettings: $showingSettings, appLanguage: appLanguage)
         }
         .defaultSize(width: 748, height: 604)
         .windowResizability(.contentMinSize)
         .windowStyle(.hiddenTitleBar)
+
+        MenuBarExtra("Speech Relay", systemImage: delegate.model.phase == .live ? "mic.fill" : "waveform") {
+            RelayMenu(model: delegate.model, showingSettings: $showingSettings)
+                .id(appLanguage)
+        }
     }
 }
 
@@ -37,10 +45,27 @@ final class RelayDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+// Clear only the initial selection in this window, leaving Tab navigation intact.
+struct InitialFocusReset: NSViewRepresentable {
+    final class Anchor: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window else { return }
+            DispatchQueue.main.async { [weak window] in
+                window?.makeFirstResponder(nil)
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> Anchor { Anchor() }
+    func updateNSView(_ view: Anchor, context: Context) {}
+}
+
 struct RelayView: View {
     @Bindable var model: SessionModel
     @State private var showingSetup = false
-    @State private var showingSettings = false
+    @Binding var showingSettings: Bool
+    let appLanguage: AppLanguage
     @Environment(\.colorScheme) private var scheme
     private var accent: Color {
         scheme == .dark ? Color(red: 0.32, green: 0.85, blue: 0.74) : Color(red: 0.0, green: 0.42, blue: 0.37)
@@ -58,11 +83,11 @@ struct RelayView: View {
         .padding(.bottom, 24)
         .frame(minWidth: 650, minHeight: 550)
         .background(Color(nsColor: .windowBackgroundColor))
-        // Clear the initial button selection once, preserving Tab navigation.
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeMainNotification).first()) { event in
-            (event.object as? NSWindow)?.makeFirstResponder(nil)
+        .environment(\.locale, appLanguage.locale)
+        .background(InitialFocusReset())
+        .sheet(isPresented: $showingSettings) {
+            SettingsView(model: model).background(InitialFocusReset())
         }
-        .sheet(isPresented: $showingSettings) { SettingsView(model: model) }
         .onDisappear { model.shutdown() }
         .task(id: model.virtualMic?.device) {
             while !Task.isCancelled, model.virtualMic != nil {
@@ -95,29 +120,29 @@ struct RelayView: View {
                             in: RoundedRectangle(cornerRadius: 12))
             Text("Speech Relay").font(.system(size: 23, weight: .semibold))
             Spacer()
-            Label("기기 내 처리", systemImage: "lock.fill")
+            Label(ui("기기 내 처리"), systemImage: "lock.fill")
                 .font(.callout).foregroundStyle(.secondary)
-                .help("인식, 번역, 음성 합성은 이 Mac에서 처리합니다. 처음 사용할 때 언어 모델을 다운로드할 수 있습니다.")
+                .help(ui("인식, 번역, 음성 합성은 이 Mac에서 처리합니다. 처음 사용할 때 언어 모델을 다운로드할 수 있습니다."))
             Divider().frame(height: 14)
             Button {
                 showingSetup.toggle()
             } label: {
-                Label("회의 연결 방법", systemImage: "questionmark.circle")
+                Label(ui("회의 연결 방법"), systemImage: "questionmark.circle")
             }
             .buttonStyle(.plain)
             .foregroundStyle(accent)
-            .popover(isPresented: $showingSetup) { setup }
-            Button("설정", systemImage: "gearshape") { showingSettings = true }
+            .popover(isPresented: $showingSetup) { setup.background(InitialFocusReset()) }
+            Button(ui("설정"), systemImage: "gearshape") { showingSettings = true }
                 .keyboardShortcut(",", modifiers: .command)
                 .disabled(model.active)
-                .help("받아쓰기와 번역 모델, 키워드, 목소리, 기록 및 로그 설정")
+                .help(ui("받아쓰기와 번역 모델, 키워드, 목소리, 기록 및 로그 설정"))
         }
     }
 
     private var routing: some View {
         VStack(spacing: 14) {
             HStack(spacing: 18) {
-                languageMenu(title: "내가 말할 언어", language: $model.source, other: $model.target)
+                languageMenu(title: ui("내가 말할 언어"), language: $model.source, other: $model.target)
                 Button {
                     (model.source, model.target) = (model.target, model.source)
                     model.clear()
@@ -126,14 +151,14 @@ struct RelayView: View {
                 }
                 .buttonStyle(.bordered)
                 .buttonBorderShape(.circle)
-                .help("입력 언어와 출력 언어 바꾸기")
-                .accessibilityLabel("언어 바꾸기")
-                languageMenu(title: "상대방이 들을 언어", language: $model.target, other: $model.source)
+                .help(ui("입력 언어와 출력 언어 바꾸기"))
+                .accessibilityLabel(ui("언어 바꾸기"))
+                languageMenu(title: ui("상대방이 들을 언어"), language: $model.target, other: $model.source)
             }
             Divider()
             HStack(spacing: 18) {
-                deviceMenu(title: "마이크 입력", icon: "mic", items: model.devices.microphones,
-                           selection: $model.microphoneID, empty: "마이크 없음")
+                deviceMenu(title: ui("마이크 입력"), icon: "mic", items: model.devices.microphones,
+                           selection: $model.microphoneID, empty: ui("마이크 없음"))
                 Image(systemName: "arrow.right").foregroundStyle(.tertiary).frame(width: 36)
                 meetingOutput
             }
@@ -147,20 +172,20 @@ struct RelayView: View {
     private var meetingOutput: some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack {
-                Label(model.devices.driverFeed != nil && model.cableID.isEmpty ? "회의용 마이크 (드라이버)" : "회의용 마이크",
+                Label(model.devices.driverFeed != nil && model.cableID.isEmpty ? ui("회의용 마이크 (드라이버)") : ui("회의용 마이크"),
                       systemImage: "mic.badge.plus").font(.callout).foregroundStyle(.secondary)
                 if model.virtualMic != nil {
                     Spacer()
-                    Text(model.micInUse ? "다른 앱에서 사용 중" : "연결 대기")
+                    Text(model.micInUse ? ui("다른 앱에서 사용 중") : ui("연결 대기"))
                         .font(.callout).foregroundStyle(accent)
-                        .help("가상 마이크를 연 앱이 있는지 표시합니다. 실제 수신 여부는 회의 앱에서 확인하세요.")
+                        .help(ui("가상 마이크를 연 앱이 있는지 표시합니다. 실제 수신 여부는 회의 앱에서 확인하세요."))
                 }
             }
             HStack {
                 if model.devices.cables.isEmpty || model.virtualMic != nil {
                     Text(VirtualMicrophone.name).fontWeight(.medium)
                 } else {
-                    Picker("회의용 마이크", selection: $model.cableID) {
+                    Picker(ui("회의용 마이크"), selection: $model.cableID) {
                         Text(VirtualMicrophone.name).tag("")
                         ForEach(model.devices.cables) { device in Text(device.name).tag(device.id) }
                     }
@@ -168,12 +193,12 @@ struct RelayView: View {
                 }
                 Spacer()
                 if model.virtualMic != nil {
-                    Button("끄기", action: model.disableMicrophone)
-                        .help(model.virtualMic?.feed != nil ? "전용 마이크를 남겨 두고 송출을 끕니다."
-                              : "회의 앱이 실제 마이크로 전환할 수 있습니다. 회의 앱을 먼저 음소거하세요.")
+                    Button(ui("끄기"), action: model.disableMicrophone)
+                        .help(model.virtualMic?.feed != nil ? ui("전용 마이크를 남겨 두고 송출을 끕니다.")
+                              : ui("회의 앱이 실제 마이크로 전환할 수 있습니다. 회의 앱을 먼저 음소거하세요."))
                 } else if model.cableID.isEmpty {
-                    Button("켜기", action: model.enableMicrophone)
-                        .help("다른 앱에서 선택할 수 있는 Speech Relay Mic을 만듭니다.")
+                    Button(ui("켜기"), action: model.enableMicrophone)
+                        .help(ui("다른 앱에서 선택할 수 있는 Speech Relay Mic을 만듭니다."))
                 }
             }
             .frame(height: 24)
@@ -218,7 +243,7 @@ struct RelayView: View {
                 Text(empty).foregroundStyle(.secondary).frame(height: 24)
             } else {
                 Picker(title, selection: selection) {
-                    if selection.wrappedValue.isEmpty { Text("장치 선택").tag("") }
+                    if selection.wrappedValue.isEmpty { Text(ui("장치 선택")).tag("") }
                     ForEach(items) { device in Text(device.name).tag(device.id) }
                 }
                 .labelsHidden()
@@ -231,33 +256,33 @@ struct RelayView: View {
     private var transcript: some View {
         VStack(spacing: 10) {
             HStack {
-                Text("받아쓰기와 번역").font(.headline)
+                Text(ui("받아쓰기와 번역")).font(.headline)
                 if model.recordingFolder != nil {
                     let isRecording = model.phase == .live || model.phase == .preview ||
                         model.phase == .testing || model.phase == .sendingExample
-                    let state = model.savesAudio ? (isRecording ? "녹음 중" : "녹음 켜짐")
-                        : (isRecording ? "텍스트 기록 중" : "텍스트 기록 켜짐")
+                    let state = model.savesAudio ? (isRecording ? ui("녹음 중") : ui("녹음 켜짐"))
+                        : (isRecording ? ui("텍스트 기록 중") : ui("텍스트 기록 켜짐"))
                     Label(state, systemImage: model.savesAudio ? "record.circle" : "doc.text")
                         .font(.callout).foregroundStyle(.red)
                 }
                 Spacer()
                 if let ms = model.latency {
-                    Text("확정 후 합성 \(ms) ms").monospacedDigit()
-                        .help("문장을 확정한 시점부터 첫 음성 버퍼를 출력 대기열에 넣기까지 걸린 시간입니다.")
+                    Text(ui("확정 후 합성") + " \(ms) ms").monospacedDigit()
+                        .help(ui("문장을 확정한 시점부터 첫 음성 버퍼를 출력 대기열에 넣기까지 걸린 시간입니다."))
                 }
                 if let page = model.lastReview, !model.active {
-                    Button(page.pathExtension == "txt" ? "최근 원문" : "최근 녹음",
+                    Button(page.pathExtension == "txt" ? ui("최근 원문") : ui("최근 녹음"),
                            systemImage: page.pathExtension == "txt" ? "doc.text" : "play.rectangle") {
                         NSWorkspace.shared.open(page)
                     }
                     .buttonStyle(.plain).foregroundStyle(accent)
-                    Button("폴더 열기", systemImage: "folder") {
+                    Button(ui("폴더 열기"), systemImage: "folder") {
                         NSWorkspace.shared.activateFileViewerSelecting([page])
                     }
-                    .labelStyle(.iconOnly).buttonStyle(.plain).help("기록 폴더 열기")
+                    .labelStyle(.iconOnly).buttonStyle(.plain).help(ui("기록 폴더 열기"))
                 }
                 if !model.lines.isEmpty && !model.active {
-                    Button("지우기", systemImage: "trash", action: model.clear).buttonStyle(.plain)
+                    Button(ui("지우기"), systemImage: "trash", action: model.clear).buttonStyle(.plain)
                 }
             }
             .foregroundStyle(.secondary)
@@ -271,7 +296,7 @@ struct RelayView: View {
                                 ForEach(model.lines) { line in
                                     VStack(alignment: .leading, spacing: 5) {
                                         Text(line.original).foregroundStyle(.secondary)
-                                        Text(line.translation ?? (model.active ? "번역 중..." : "번역 미완료"))
+                                        Text(line.translation ?? (model.active ? ui("번역 중...") : ui("번역 미완료")))
                                             .font(.system(size: 19, weight: .medium))
                                     }
                                 }
@@ -297,29 +322,29 @@ struct RelayView: View {
         VStack(spacing: 10) {
             if model.phase == .authorizing {
                 Image(systemName: "mic").font(.system(size: 28)).foregroundStyle(accent)
-                Text("Speech Relay의 마이크 접근 요청을 확인하세요.").fontWeight(.medium)
-                Text("창이 보이지 않으면 중지한 뒤 시스템 설정 > 개인정보 보호 및 보안 > 마이크를 확인하세요.")
+                Text(ui("Speech Relay의 마이크 접근 요청을 확인하세요.")).fontWeight(.medium)
+                Text(ui("창이 보이지 않으면 중지한 뒤 시스템 설정 > 개인정보 보호 및 보안 > 마이크를 확인하세요."))
                     .foregroundStyle(.secondary).multilineTextAlignment(.center)
             } else if model.phase == .testing || model.phase == .live {
                 Image(systemName: "mic.fill").font(.system(size: 28)).foregroundStyle(accent)
-                Text(model.phase == .testing ? "한 문장을 말해 주세요." : "말씀을 듣고 있습니다.")
+                Text(model.phase == .testing ? ui("한 문장을 말해 주세요.") : ui("말씀을 듣고 있습니다."))
             } else if model.active {
                 ProgressView().controlSize(.small)
                 Text(status).foregroundStyle(.secondary)
             } else {
                 Image(systemName: "waveform").font(.system(size: 28)).foregroundStyle(accent)
-                Text("말하면 여기에 원문과 번역이 표시됩니다.").font(.body.weight(.medium))
+                Text(ui("말하면 여기에 원문과 번역이 표시됩니다.")).font(.body.weight(.medium))
                 if model.virtualMic == nil {
-                    Text("마이크 없이도 예문을 미리 들어볼 수 있습니다.").foregroundStyle(.secondary)
+                    Text(ui("마이크 없이도 예문을 미리 들어볼 수 있습니다.")).foregroundStyle(.secondary)
                 } else if !model.micInUse && model.devices.defaultInput == 0 {
-                    Text("Mac의 기본 입력이 없으면 Chrome과 Dia에서 예문 대신 신호음이 들릴 수 있습니다.")
+                    Text(ui("Mac의 기본 입력이 없으면 Chrome과 Dia에서 예문 대신 신호음이 들릴 수 있습니다."))
                     Text(model.virtualMic?.feed != nil
-                         ? "Mac의 사운드 입력에서 Speech Relay Mic을 선택하고 브라우저를 다시 여세요."
-                         : "회의 연결 방법에서 기본 입력 설정과 전용 마이크 설치 방법을 확인하세요.")
+                         ? ui("Mac의 사운드 입력에서 Speech Relay Mic을 선택하고 브라우저를 다시 여세요.")
+                         : ui("회의 연결 방법에서 기본 입력 설정과 전용 마이크 설치 방법을 확인하세요."))
                         .foregroundStyle(.secondary)
                 } else {
-                    Text(model.micInUse ? "예문 송출을 누른 뒤 회의 앱의 입력 레벨을 확인하세요."
-                         : "Zoom 또는 Meet의 마이크에서 Speech Relay Mic을 선택하세요.").foregroundStyle(.secondary)
+                    Text(model.micInUse ? ui("예문 송출을 누른 뒤 회의 앱의 입력 레벨을 확인하세요.")
+                         : ui("Zoom 또는 Meet의 마이크에서 Speech Relay Mic을 선택하세요.")).foregroundStyle(.secondary)
                 }
             }
         }
@@ -330,24 +355,24 @@ struct RelayView: View {
         case .idle:
             if let message = model.message { return message }
             if model.virtualMic != nil {
-                if !model.micInUse { return "회의 앱에서 Speech Relay Mic을 선택하고 마이크 테스트를 시작하세요." }
-                if model.microphoneID.isEmpty { return "실제 마이크 없이 예문을 송출할 수 있습니다." }
-                return model.routeIssue ?? "예문을 송출하거나 통역을 시작하세요."
+                if !model.micInUse { return ui("회의 앱에서 Speech Relay Mic을 선택하고 마이크 테스트를 시작하세요.") }
+                if model.microphoneID.isEmpty { return ui("실제 마이크 없이 예문을 송출할 수 있습니다.") }
+                return model.routeIssue ?? ui("예문을 송출하거나 통역을 시작하세요.")
             }
-            return model.routeIssue ?? "회의 앱의 마이크를 위의 번역 음성 출력 장치로 설정하세요."
-        case .authorizing: return "마이크 권한을 기다리고 있습니다."
-        case .preparing, .preparingExample: return "언어 모델을 준비하고 있습니다. 처음에는 다운로드가 필요할 수 있습니다."
-        case .installing: return "번역 팩을 준비하고 있습니다."
-        case .saving: return "세션 기록을 저장하고 있습니다."
+            return model.routeIssue ?? ui("회의 앱의 마이크를 위의 번역 음성 출력 장치로 설정하세요.")
+        case .authorizing: return ui("마이크 권한을 기다리고 있습니다.")
+        case .preparing, .preparingExample: return ui("언어 모델을 준비하고 있습니다. 처음에는 다운로드가 필요할 수 있습니다.")
+        case .installing: return ui("번역 팩을 준비하고 있습니다.")
+        case .saving: return ui("세션 기록을 저장하고 있습니다.")
         case .live, .sendingExample:
             if model.virtualMic != nil && !model.micInUse {
-                if model.phase == .live { return "마이크를 계속 듣고 있습니다. 수신 앱이 감지되지 않습니다." }
-                return "수신 앱이 감지되지 않습니다. 회의 앱에서 Speech Relay Mic을 선택하세요."
+                if model.phase == .live { return ui("마이크를 계속 듣고 있습니다. 수신 앱이 감지되지 않습니다.") }
+                return ui("수신 앱이 감지되지 않습니다. 회의 앱에서 Speech Relay Mic을 선택하세요.")
             }
-            return model.phase == .live ? "마이크를 듣고 있습니다. 번역 음성만 송출합니다."
-                : "예문 송출 중입니다. Zoom 마이크 테스트는 지금 시작하세요."
-        case .testing: return "문장이 확정되면 마이크를 닫고 이 Mac에서 번역을 재생합니다."
-        case .preview: return "이 Mac에서만 번역 음성을 미리 듣고 있습니다."
+            return model.phase == .live ? ui("마이크를 듣고 있습니다. 번역 음성만 송출합니다.")
+                : ui("예문 송출 중입니다. Zoom 마이크 테스트는 지금 시작하세요.")
+        case .testing: return ui("문장이 확정되면 마이크를 닫고 이 Mac에서 번역을 재생합니다.")
+        case .preview: return ui("이 Mac에서만 번역 음성을 미리 듣고 있습니다.")
         }
     }
 
@@ -363,29 +388,29 @@ struct RelayView: View {
                 ProgressView().controlSize(.small)
             } else if model.active {
                 if model.phase == .testing {
-                    Button("말하기 완료", action: model.finishTestInput)
+                    Button(ui("말하기 완료"), action: model.finishTestInput)
                 }
-                Button("중지", systemImage: "stop.fill", action: model.stop)
+                Button(ui("중지"), systemImage: "stop.fill", action: model.stop)
                     .buttonStyle(.borderedProminent).tint(.red)
                     .keyboardShortcut(.cancelAction)
             } else if model.needsPack {
-                Button("번역 팩 설치", systemImage: "arrow.down.circle", action: model.installPack)
+                Button(ui("번역 팩 설치"), systemImage: "arrow.down.circle", action: model.installPack)
                     .buttonStyle(.borderedProminent)
             } else {
                 if model.virtualMic != nil {
-                    Button("예문 송출", systemImage: "waveform") { model.start(.meetingExample) }
+                    Button(ui("예문 송출"), systemImage: "waveform") { model.start(.meetingExample) }
                         .disabled(!model.micInUse || (model.virtualMic?.feed == nil && model.devices.preview == nil))
-                        .help(model.micInUse ? "번역한 예문이 회의 참가자에게 들릴 수 있습니다. 회의 입장 전에 시험하세요."
-                              : "회의 앱에서 Speech Relay Mic을 선택하고 마이크 테스트를 시작하세요.")
+                        .help(model.micInUse ? ui("번역한 예문이 회의 참가자에게 들릴 수 있습니다. 회의 입장 전에 시험하세요.")
+                              : ui("회의 앱에서 Speech Relay Mic을 선택하고 마이크 테스트를 시작하세요."))
                 } else {
-                    Button("예문 미리 듣기", systemImage: "headphones") { model.start(.example) }
+                    Button(ui("예문 미리 듣기"), systemImage: "headphones") { model.start(.example) }
                         .disabled(model.devices.preview == nil)
-                        .help("예문을 인식하고 번역한 음성을 Mac의 기본 스피커 또는 이어폰으로 재생합니다.")
-                    Button("내 목소리 테스트", systemImage: "waveform") { model.start(.voiceTest) }
+                        .help(ui("예문을 인식하고 번역한 음성을 Mac의 기본 스피커 또는 이어폰으로 재생합니다."))
+                    Button(ui("내 목소리 테스트"), systemImage: "waveform") { model.start(.voiceTest) }
                         .disabled(model.microphoneID.isEmpty || model.devices.preview == nil)
-                        .help("실제 마이크로 한 문장을 말하면 이 Mac의 스피커나 이어폰으로 번역을 재생합니다. 가상 장치는 필요 없습니다.")
+                        .help(ui("실제 마이크로 한 문장을 말하면 이 Mac의 스피커나 이어폰으로 번역을 재생합니다. 가상 장치는 필요 없습니다."))
                 }
-                Button("통역 시작", systemImage: "mic.fill") { model.start(.meeting) }
+                Button(ui("통역 시작"), systemImage: "mic.fill") { model.start(.meeting) }
                     .buttonStyle(.borderedProminent)
                     .tint(Color(red: 0.0, green: 0.45, blue: 0.39))
                     .disabled(model.routeIssue != nil)
@@ -397,24 +422,24 @@ struct RelayView: View {
     private var setup: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("Zoom과 Google Meet 연결").font(.headline)
+                Text(ui("Zoom과 Google Meet 연결")).font(.headline)
                 Spacer()
                 if let guide = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "Guide") {
-                    Button("그림으로 보기", systemImage: "photo") {
+                    Button(ui("그림으로 보기"), systemImage: "photo") {
                         showingSetup = false
                         NSWorkspace.shared.open(guide)
                     }
                 }
             }
-            Text("1. Speech Relay Mic을 켜세요. 예문은 실제 마이크 없이도 시험할 수 있습니다.")
-            Text("2. Zoom이나 Meet에서 마이크는 Speech Relay Mic으로, 스피커는 이어폰으로 설정하세요.")
+            Text(ui("1. Speech Relay Mic을 켜세요. 예문은 실제 마이크 없이도 시험할 수 있습니다."))
+            Text(ui("2. Zoom이나 Meet에서 마이크는 Speech Relay Mic으로, 스피커는 이어폰으로 설정하세요."))
             if model.devices.driverFeed != nil {
-                Text("3. 브라우저에서 마이크 접근을 허용하고 Speech Relay Mic (Virtual)을 선택하세요. 기본 입력이 비어 있으면 Mac 사운드 설정에서 이 장치를 선택하고 브라우저를 다시 여세요.")
+                Text(ui("3. 브라우저에서 마이크 접근을 허용하고 Speech Relay Mic (Virtual)을 선택하세요. 기본 입력이 비어 있으면 Mac 사운드 설정에서 이 장치를 선택하고 브라우저를 다시 여세요."))
             } else {
-                Text("3. 회의 앱이나 브라우저의 마이크와 시스템 오디오 접근 요청을 확인하세요. Chrome과 Dia는 Mac 사운드 설정에 기본 입력이 있어야 합니다.")
+                Text(ui("3. 회의 앱이나 브라우저의 마이크와 시스템 오디오 접근 요청을 확인하세요. Chrome과 Dia는 Mac 사운드 설정에 기본 입력이 있어야 합니다."))
                 if let installer = Bundle.main.url(forResource: "SpeechRelay-Mic", withExtension: "pkg") {
-                    Text("기본 입력이 없거나 Meet에서 무음이면 전용 마이크를 설치할 수 있습니다. 모든 사용자에게 적용되며 관리자 승인과 Mac 재시동이 필요합니다.")
-                    Button("전용 마이크 설치 파일 열기") {
+                    Text(ui("기본 입력이 없거나 Meet에서 무음이면 전용 마이크를 설치할 수 있습니다. 모든 사용자에게 적용되며 관리자 승인과 Mac 재시동이 필요합니다."))
+                    Button(ui("전용 마이크 설치 파일 열기")) {
                         showingSetup = false
                         if !NSWorkspace.shared.open(installer) {
                             NSWorkspace.shared.activateFileViewerSelecting([installer])
@@ -423,12 +448,12 @@ struct RelayView: View {
                     .disabled(model.active)
                 }
             }
-            Text("4. 다른 앱에서 사용 중으로 바뀌면 예문 송출을 누르세요. 모델 준비가 끝나고 송출 중이라고 표시될 때 Zoom 마이크 테스트를 시작하세요. Meet에서는 입장 전 입력 레벨을 확인하세요.")
-            Text("5. 실제 마이크를 입력으로 선택하고 통역을 시작하세요. 문장이 확정된 뒤에만 번역 음성이 나갑니다.")
+            Text(ui("4. 다른 앱에서 사용 중으로 바뀌면 예문 송출을 누르세요. 모델 준비가 끝나고 송출 중이라고 표시될 때 Zoom 마이크 테스트를 시작하세요. Meet에서는 입장 전 입력 레벨을 확인하세요."))
+            Text(ui("5. 실제 마이크를 입력으로 선택하고 통역을 시작하세요. 문장이 확정된 뒤에만 번역 음성이 나갑니다."))
             if let check = Bundle.main.url(forResource: "BrowserCheck", withExtension: "html") {
                 Divider()
-                Text("Meet에서 소리가 없으면 회의와 Receiver를 닫고 통역을 중지하세요. 브라우저가 받은 예문을 이 Mac에서 들어볼 수 있습니다.")
-                Menu("브라우저 수신 점검") {
+                Text(ui("Meet에서 소리가 없으면 회의와 Receiver를 닫고 통역을 중지하세요. 브라우저가 받은 예문을 이 Mac에서 들어볼 수 있습니다."))
+                Menu(ui("브라우저 수신 점검")) {
                     let browsers = NSWorkspace.shared.urlsForApplications(toOpen: URL(string: "https://meet.google.com/")!)
                     ForEach(browsers, id: \.self) { browser in
                         Button(browser.deletingPathExtension().lastPathComponent) {
@@ -443,8 +468,8 @@ struct RelayView: View {
             }
             Divider()
             Text(model.devices.driverFeed != nil
-                 ? "끄거나 앱을 닫으면 전용 마이크는 장치 목록에 남고 음성 송출이 멈춥니다."
-                 : "중지하면 가상 마이크가 무음으로 유지됩니다. 끄거나 앱을 닫으면 실제 마이크로 전환될 수 있으니 회의 앱에서 먼저 음소거하세요.")
+                 ? ui("끄거나 앱을 닫으면 전용 마이크는 장치 목록에 남고 음성 송출이 멈춥니다.")
+                 : ui("중지하면 가상 마이크가 무음으로 유지됩니다. 끄거나 앱을 닫으면 실제 마이크로 전환될 수 있으니 회의 앱에서 먼저 음소거하세요."))
                 .foregroundStyle(.secondary)
         }
         .fixedSize(horizontal: false, vertical: true)
