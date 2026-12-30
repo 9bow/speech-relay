@@ -41,13 +41,17 @@ jobs:
         env:
           RELAY_PHONON_PACK: dist/Speech Relay.app/Contents/Resources/Phonon
         run: swift test --disable-keychain --disable-netrc -c release --skip-build --no-parallel --filter PhononPackTests
-      - name: Upload ZIPs and checksums
+      - name: Upload apps, microphone installer, test kit and checksums
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: speech-relay-${{ github.sha }}
           path: |
             dist/SpeechRelay-*-macos-arm64.zip
             dist/SpeechRelay-*-macos-arm64.zip.sha256
+            dist/SpeechRelay-Mic-*-macos-arm64.pkg
+            dist/SpeechRelay-Mic-*-macos-arm64.pkg.sha256
+            dist/SpeechRelay-Chrome-Check-v*.zip
+            dist/SpeechRelay-Chrome-Check-v*.zip.sha256
           if-no-files-found: error
           retention-days: 7
 
@@ -72,8 +76,11 @@ jobs:
           gh run download "$GITHUB_RUN_ID" -n "speech-relay-$GITHUB_SHA" -D dist
           package="SpeechRelay-${GITHUB_REF_NAME#v}-macos-arm64.zip"
           receiver="SpeechRelay-Receiver-${GITHUB_REF_NAME#v}-macos-arm64.zip"
-          (cd dist && sha256sum -c "$package.sha256" "$receiver.sha256")
+          driver="SpeechRelay-Mic-${GITHUB_REF_NAME#v}-macos-arm64.pkg"
+          kit="SpeechRelay-Chrome-Check-$GITHUB_REF_NAME.zip"
+          (cd dist && sha256sum -c "$package.sha256" "$receiver.sha256" "$driver.sha256" "$kit.sha256")
           gh release create "$GITHUB_REF_NAME" --verify-tag \
             --title "Speech Relay ${GITHUB_REF_NAME#v}" \
             --notes-file "docs/releases/$GITHUB_REF_NAME.md" \
-            "dist/$package" "dist/$package.sha256" "dist/$receiver" "dist/$receiver.sha256"
+            "dist/$package" "dist/$package.sha256" "dist/$receiver" "dist/$receiver.sha256" \
+            "dist/$driver" "dist/$driver.sha256" "dist/$kit" "dist/$kit.sha256"
