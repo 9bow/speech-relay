@@ -36,7 +36,7 @@ struct RelayError: LocalizedError, Equatable {
 
     static let overload = RelayError("처리가 밀려 송출을 중지했습니다. 잠시 후 다시 시작해 주세요.")
     static let deviceChanged = RelayError("오디오 장치가 변경되었습니다. 장치를 확인하고 다시 시작해 주세요.")
-    static let noReader = RelayError("수신 앱이 연결되지 않았습니다. 시스템 오디오 권한을 확인한 뒤 회의 앱에서 Speech Relay Mic을 다시 선택하세요.")
+    static let noReader = RelayError("수신 앱이 연결되지 않았습니다. 회의 앱의 마이크 권한을 확인하고 Speech Relay Mic을 다시 선택하세요.")
     static let physicalOutput = RelayError("Mac의 출력을 실제 스피커나 이어폰으로 설정하세요.")
     static let noSpeech = RelayError("인식된 문장이 없습니다. 입력 언어와 음성을 확인해 주세요.")
     static let audioFormat = RelayError("지원하지 않는 오디오 형식입니다.")

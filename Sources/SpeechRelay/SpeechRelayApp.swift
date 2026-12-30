@@ -143,7 +143,8 @@ struct RelayView: View {
     private var meetingOutput: some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack {
-                Label("회의용 마이크", systemImage: "mic.badge.plus").font(.callout).foregroundStyle(.secondary)
+                Label(model.devices.driverFeed != nil && model.cableID.isEmpty ? "회의용 마이크 (드라이버)" : "회의용 마이크",
+                      systemImage: "mic.badge.plus").font(.callout).foregroundStyle(.secondary)
                 if model.virtualMic != nil {
                     Spacer()
                     Text(model.micInUse ? "다른 앱에서 사용 중" : "연결 대기")
@@ -164,7 +165,8 @@ struct RelayView: View {
                 Spacer()
                 if model.virtualMic != nil {
                     Button("끄기", action: model.disableMicrophone)
-                        .help("회의 앱이 실제 마이크로 전환할 수 있습니다. 회의 앱을 먼저 음소거하세요.")
+                        .help(model.virtualMic?.feed != nil ? "전용 마이크를 남겨 두고 송출을 끕니다."
+                              : "회의 앱이 실제 마이크로 전환할 수 있습니다. 회의 앱을 먼저 음소거하세요.")
                 } else if model.cableID.isEmpty {
                     Button("켜기", action: model.enableMicrophone)
                         .help("다른 앱에서 선택할 수 있는 Speech Relay Mic을 만듭니다.")
@@ -303,8 +305,10 @@ struct RelayView: View {
                 if model.virtualMic == nil {
                     Text("마이크 없이도 예문을 미리 들어볼 수 있습니다.").foregroundStyle(.secondary)
                 } else if !model.micInUse && model.devices.defaultInput == 0 {
-                    Text("기본 입력이 없으면 Chrome에서 연결되지 않을 수 있습니다.")
-                    Text("Zoom 데스크톱에서 시험하거나 회의 연결 방법에서 브라우저 수신을 점검하세요.")
+                    Text("Mac의 기본 입력이 없으면 Chrome과 Dia에서 예문 대신 신호음이 들릴 수 있습니다.")
+                    Text(model.virtualMic?.feed != nil
+                         ? "Mac의 사운드 입력에서 Speech Relay Mic을 선택하고 브라우저를 다시 여세요."
+                         : "회의 연결 방법에서 기본 입력 설정과 전용 마이크 설치 방법을 확인하세요.")
                         .foregroundStyle(.secondary)
                 } else {
                     Text(model.micInUse ? "예문 송출을 누른 뒤 회의 앱의 입력 레벨을 확인하세요."
@@ -319,7 +323,7 @@ struct RelayView: View {
         case .idle:
             if let message = model.message { return message }
             if model.virtualMic != nil {
-                if !model.micInUse { return "회의 앱의 시스템 오디오 권한을 확인하고 마이크 테스트를 시작하세요." }
+                if !model.micInUse { return "회의 앱에서 Speech Relay Mic을 선택하고 마이크 테스트를 시작하세요." }
                 if model.microphoneID.isEmpty { return "실제 마이크 없이 예문을 송출할 수 있습니다." }
                 return model.routeIssue ?? "예문을 송출하거나 통역을 시작하세요."
             }
@@ -363,7 +367,7 @@ struct RelayView: View {
             } else {
                 if model.virtualMic != nil {
                     Button("예문 송출", systemImage: "waveform") { model.start(.meetingExample) }
-                        .disabled(!model.micInUse || model.devices.preview == nil)
+                        .disabled(!model.micInUse || (model.virtualMic?.feed == nil && model.devices.preview == nil))
                         .help(model.micInUse ? "번역한 예문이 회의 참가자에게 들릴 수 있습니다. 회의 입장 전에 시험하세요."
                               : "회의 앱에서 Speech Relay Mic을 선택하고 마이크 테스트를 시작하세요.")
                 } else {
@@ -388,7 +392,21 @@ struct RelayView: View {
             Text("Zoom과 Google Meet 연결").font(.headline)
             Text("1. Speech Relay Mic을 켜세요. 예문은 실제 마이크 없이도 시험할 수 있습니다.")
             Text("2. Zoom이나 Meet에서 마이크는 Speech Relay Mic으로, 스피커는 이어폰으로 설정하세요.")
-            Text("3. Mac의 잠금을 풀고 회의 앱이나 브라우저의 마이크와 시스템 오디오 접근 요청을 확인하세요. 연결 대기가 계속되면 마이크를 다시 선택하거나 입장 전 화면을 새로 고치세요.")
+            if model.devices.driverFeed != nil {
+                Text("3. 브라우저에서 마이크 접근을 허용하고 Speech Relay Mic (Virtual)을 선택하세요. 기본 입력이 비어 있으면 Mac 사운드 설정에서 이 장치를 선택하고 브라우저를 다시 여세요.")
+            } else {
+                Text("3. 회의 앱이나 브라우저의 마이크와 시스템 오디오 접근 요청을 확인하세요. Chrome과 Dia는 Mac 사운드 설정에 기본 입력이 있어야 합니다.")
+                if let installer = Bundle.main.url(forResource: "SpeechRelay-Mic", withExtension: "pkg") {
+                    Text("기본 입력이 없거나 Meet에서 무음이면 전용 마이크를 설치할 수 있습니다. 모든 사용자에게 적용되며 관리자 승인과 Mac 재시동이 필요합니다.")
+                    Button("전용 마이크 설치 파일 열기") {
+                        showingSetup = false
+                        if !NSWorkspace.shared.open(installer) {
+                            NSWorkspace.shared.activateFileViewerSelecting([installer])
+                        }
+                    }
+                    .disabled(model.active)
+                }
+            }
             Text("4. 다른 앱에서 사용 중으로 바뀌면 예문 송출을 누르세요. 모델 준비가 끝나고 송출 중이라고 표시될 때 Zoom 마이크 테스트를 시작하세요. Meet에서는 입장 전 입력 레벨을 확인하세요.")
             Text("5. 실제 마이크를 입력으로 선택하고 통역을 시작하세요. 문장이 확정된 뒤에만 번역 음성이 나갑니다.")
             if let check = Bundle.main.url(forResource: "BrowserCheck", withExtension: "html") {
@@ -408,7 +426,9 @@ struct RelayView: View {
                 .disabled(model.active)
             }
             Divider()
-            Text("중지하면 가상 마이크가 무음으로 유지됩니다. 끄거나 앱을 닫으면 실제 마이크로 전환될 수 있으니 회의 앱에서 먼저 음소거하세요.")
+            Text(model.devices.driverFeed != nil
+                 ? "끄거나 앱을 닫으면 전용 마이크는 장치 목록에 남고 음성 송출이 멈춥니다."
+                 : "중지하면 가상 마이크가 무음으로 유지됩니다. 끄거나 앱을 닫으면 실제 마이크로 전환될 수 있으니 회의 앱에서 먼저 음소거하세요.")
                 .foregroundStyle(.secondary)
         }
         .fixedSize(horizontal: false, vertical: true)

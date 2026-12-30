@@ -79,7 +79,6 @@ final class SessionModel {
     func enableMicrophone() {
         guard !active, virtualMic == nil, cableID.isEmpty else { return }
         do {
-            guard AudioDevices.scan().preview != nil else { throw RelayError.physicalOutput }
             virtualMic = try VirtualMicrophone(defaults: defaults)
             message = nil
             refresh()
@@ -137,8 +136,8 @@ final class SessionModel {
         if !cableID.isEmpty && virtualMic == nil {
             return try current.route(microphone: microphoneID, cable: cableID)
         }
-        guard virtualMic != nil, cableID.isEmpty else { throw RelayError.deviceChanged }
-        return try current.physicalRoute(microphone: microphoneID)
+        guard let virtualMic, cableID.isEmpty else { throw RelayError.deviceChanged }
+        return try current.physicalRoute(microphone: microphoneID, feed: virtualMic.feed)
     }
 
     func refresh() {
@@ -238,7 +237,9 @@ final class SessionModel {
                         guard let virtualMic else { throw RelayError.deviceChanged }
                         guard readerIsRunning(virtualMic) else { throw RelayError.noReader }
                     }
-                    guard let speaker = AudioDevices.scan().preview else { throw RelayError.deviceChanged }
+                    guard let speaker = virtualMic?.feed ?? AudioDevices.scan().preview else {
+                        throw RelayError.deviceChanged
+                    }
                     activeRoute = (nil, speaker)
                     output = speaker
                     input = Example.stream(samples)

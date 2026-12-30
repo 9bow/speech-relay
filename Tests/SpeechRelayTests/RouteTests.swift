@@ -58,6 +58,41 @@ struct RouteTests {
                                     transport: kAudioDeviceTransportTypeVirtual, hasInput: true, hasOutput: true)
     private let sink = AudioDevice(id: "sink", object: 3, name: "Output only",
                                    transport: kAudioDeviceTransportTypeVirtual, hasInput: false, hasOutput: true)
+    private let driverMic = AudioDevice(id: AudioDevice.driverUID, object: 4, name: "Speech Relay Mic",
+                                        transport: kAudioDeviceTransportTypeVirtual, hasInput: true, hasOutput: false)
+    private let feed = AudioDevice(id: AudioDevice.feedUID, object: 5, name: "Speech Relay Feed",
+                                   transport: kAudioDeviceTransportTypeVirtual, hasInput: false, hasOutput: true)
+
+    @Test func driverRoutesOnlyToItsFeedEvenWhenTheSpeakerChanges() throws {
+        for speaker in [0, 1, 3] {
+            let devices = AudioDevices(devices: [mic, driverMic, feed, sink], defaultInput: 4,
+                                       defaultOutput: AudioDeviceID(speaker), alertsOutput: 1)
+            #expect(devices.microphones == [mic])
+            #expect(devices.cables.isEmpty)
+            #expect(devices.driverFeed == feed)
+            let route = try devices.physicalRoute(microphone: mic.id, feed: feed)
+            #expect(route.input == mic && route.output == feed)
+            #expect(devices.supports(input: mic, output: feed))
+            #expect(throws: RelayError.self) { try devices.physicalRoute(microphone: driverMic.id, feed: feed) }
+        }
+    }
+
+    @Test func brokenOrUnsafeDriverPairsNeverFallBackToSpeakers() {
+        let reused = AudioDevice(id: feed.id, object: 6, name: feed.name, transport: feed.transport,
+                                 hasInput: false, hasOutput: true)
+        let duplex = AudioDevice(id: feed.id, object: 5, name: feed.name, transport: feed.transport,
+                                 hasInput: true, hasOutput: true)
+        let cases: [([AudioDevice], AudioDeviceID, AudioDeviceID)] = [
+            ([driverMic], 1, 1), ([feed], 1, 1), ([driverMic, duplex], 1, 1), ([driverMic, reused], 1, 1),
+            ([driverMic, feed], 5, 1), ([driverMic, feed], 1, 5)
+        ]
+        for (pair, output, alerts) in cases {
+            let devices = AudioDevices(devices: [mic] + pair, defaultInput: 1, defaultOutput: output, alertsOutput: alerts)
+            #expect(!devices.supports(input: mic, output: feed))
+            #expect(devices.cables.isEmpty)
+            #expect(throws: RelayError.self) { try devices.physicalRoute(microphone: mic.id, feed: feed) }
+        }
+    }
 
     @Test func separatePhysicalAndLoopbackPaths() throws {
         let devices = AudioDevices(devices: [mic, cable, sink], defaultInput: 1, defaultOutput: 1, alertsOutput: 1)

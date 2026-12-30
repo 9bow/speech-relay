@@ -1,0 +1,61 @@
+<p id="local"></p>
+<button id="install" hidden>기기 내 영어 인식팩 다운로드</button>
+<small id="version"></small>
+<script>
+  // Optional on-device transcription of the kit's replay, never a second microphone stream.
+  const local = document.querySelector('#local');
+  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const options = {langs: ['en-US'], processLocally: true};
+  const install = document.querySelector('#install');
+  const available = Recognition?.available && 'processLocally' in Recognition.prototype
+    ? Recognition.available(options).catch(() => 'unavailable') : Promise.resolve('unavailable');
+  available.then(state => {
+    local.textContent = '기기 내 영어 인식 - ' + state;
+    install.hidden = state !== 'downloadable' || !Recognition.install;
+  });
+  install.onclick = async () => {
+    install.disabled = true;
+    local.textContent = '영어 인식팩 다운로드 중';
+    const ready = await Recognition.install(options).catch(() => false);
+    local.textContent = ready ? '설치 완료. 시험 전 새로고침하세요.' : '설치 실패';
+  };
+  navigator.userAgentData?.getHighEntropyValues(['fullVersionList']).then(info => {
+    document.querySelector('#version').textContent = info.fullVersionList
+      ?.filter(b => /Chrome|Chromium|Dia/.test(b.brand)).map(b => b.brand + ' ' + b.version).join(', ');
+  });
+  let replay;
+  function stopReplay() {
+    const last = replay;
+    replay = null;
+    last?.speech.abort();
+    last?.track.stop();
+  }
+  for (const player of players) {
+    player.onplay = async () => {
+      stopReplay();
+      players.forEach(other => { if (other !== player) other.pause(); });
+      if (await available !== 'available' || player.paused || !player.captureStream) return;
+      const [track] = player.captureStream().getAudioTracks();
+      if (!track) return;
+      const speech = new Recognition();
+      replay = {speech, track};
+      speech.lang = 'en-US';
+      speech.processLocally = true;
+      speech.continuous = true;
+      local.textContent = '기기 내 영어 인식 - ';
+      speech.onresult = e => {
+        if (replay?.speech === speech) local.textContent = '기기 내 영어 인식 - ' +
+          Array.from(e.results, result => result[0].transcript).join(' ');
+      };
+      speech.onerror = e => { if (replay?.speech === speech) local.textContent += e.error; };
+      speech.onend = () => {
+        track.stop();
+        if (replay?.speech === speech) replay = null;
+      };
+      player.onpause = () => { if (replay?.speech === speech) speech.stop(); };
+      try { speech.start(track); } catch { stopReplay(); }
+    };
+  }
+  window.addEventListener('pagehide', stopReplay);
+</script>
+</html>

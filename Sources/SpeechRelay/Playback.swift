@@ -17,6 +17,8 @@ final class Playback: AudioOutput {
         self.device = device
         self.virtualMic = virtualMic
         try virtualMic?.verify()
+        if let feed = virtualMic?.feed, device != feed { throw RelayError.deviceChanged }
+        if device.id == AudioDevice.feedUID && virtualMic?.feed == nil { throw RelayError.deviceChanged }
         guard AudioDevices.scan().supports(output: device) else { throw RelayError.deviceChanged }
         guard let mono = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1) else {
             throw RelayError.audioFormat
@@ -28,6 +30,10 @@ final class Playback: AudioOutput {
         engine.attach(player)
         engine.connect(player, to: engine.mainMixerNode, format: mono)
         try engine.start()
+        guard unit.deviceID == device.object else {
+            engine.stop()
+            throw RelayError.deviceChanged
+        }
     }
 
     func enqueue(_ block: VoiceBlock, played: Played? = nil) async throws {
@@ -74,6 +80,8 @@ final class Playback: AudioOutput {
             guard engine.isRunning else { throw RelayError.deviceChanged }
             try await Task.sleep(for: .milliseconds(20))
         }
+        // The driver reads one 512-frame period behind the feed. Keep the last block alive.
+        if virtualMic?.feed != nil { try await Task.sleep(for: .milliseconds(30)) }
     }
 
     func stop() {

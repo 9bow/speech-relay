@@ -24,8 +24,9 @@
 </style>
 <header>Speech Relay</header>
 <h1>브라우저 수신 점검</h1>
+<a href="#rtc" id="mode">이 브라우저 안에서 WebRTC 송수신 시험하기</a>
 <p>Meet과 Receiver를 닫고 통역을 중지하세요. 앱에서 <b>Speech Relay Mic</b>을 켜 두세요.</p>
-<p>아래 두 조건을 차례로 시험하세요. 각 시험이 시작되면 앱에서 <b>예문 송출</b>을 한 번 누르세요.</p>
+<p>먼저 기본 설정으로 시험하세요. 앱에 <b>다른 앱에서 사용 중</b>이 뜨면 <b>예문 송출</b>을 한 번 누르세요. 두 번째 시험은 원인 비교용입니다.</p>
 <aside>
   <div role="status" id="status">장치를 확인하고 있습니다.</div>
   <div id="permission" hidden>
@@ -49,6 +50,7 @@
     <small></small>
   </article>
 </section>
+<small id="stats"></small>
 <footer>각 시험은 가상 마이크만 최대 15초간 녹음합니다. 이 페이지는 소리를 전송하거나 파일로 저장하지 않습니다. 닫으면 결과가 사라집니다.</footer>
 <footer>앱이 계속 '연결 대기'라면 시험을 중지하세요. 삐 소리나 잡음만으로도 막대가 움직일 수 있습니다. 결과는 작은 음량으로 재생하고 번역 문장이 들리는지 확인하세요. Meet에서 상대방이 들었는지는 별도 확인이 필요합니다.</footer>
 <script>
@@ -59,6 +61,16 @@
   const meter = document.querySelector('meter');
   const buttons = document.querySelectorAll('article button');
   const players = document.querySelectorAll('audio');
+  const stats = document.querySelector('#stats');
+  const rtc = location.hash === '#rtc';
+  if (rtc) {
+    document.querySelector('h1').textContent = 'WebRTC 수신 점검';
+    const mode = document.querySelector('#mode');
+    mode.href = '#direct';
+    mode.textContent = '브라우저 직접 수신 시험으로 돌아가기';
+  }
+  window.onhashchange = () => location.reload();
+  players.forEach(player => player.volume = 0.15);
   let active;
 
   const release = stream => stream?.getTracks().forEach(track => track.stop());
@@ -72,12 +84,38 @@
     const inputs = (await devices.enumerateDevices()).filter(d => d.kind === 'audioinput');
     if (!inputs.some(d => d.label)) throw Error('입력 장치의 이름을 확인해 주세요.');
     const matches = inputs.filter(d => d.deviceId && !['default','communications'].includes(d.deviceId)
-      && /^Speech Relay Mic( \((Aggregate|통합 기기|통합 장치)\))?$/.test(d.label));
+      && /^Speech Relay Mic( \((Virtual|가상|Aggregate|통합 기기|통합 장치)\))?$/.test(d.label));
     if (matches.length !== 1) {
       throw Error(matches.length ? '같은 이름의 장치가 여러 개입니다. 다른 가상 마이크를 끄세요.'
         : 'Speech Relay Mic을 찾지 못했습니다. 앱에서 켠 뒤 다시 확인하세요.');
     }
     return matches[0];
+  }
+
+  // Chromium can substitute a short 400 Hz beep every 500 ms for a missing input.
+  // Require four separate bursts with quiet gaps. A loud meter alone proves nothing.
+  function hasTestTone(samples, rate) {
+    const n = Math.round(rate / 100);
+    const step = 2 * Math.PI * 400 / rate;
+    let last = -100, repeats = 0, quiet = 0;
+    for (let start = 0; start + n <= samples.length; start += n) {
+      let energy = 0, sine = 0, cosine = 0;
+      for (let i = 0; i < n; i++) {
+        const x = samples[start + i];
+        energy += x * x;
+        sine += x * Math.sin(step * i);
+        cosine += x * Math.cos(step * i);
+      }
+      if (energy < n * 0.0001) quiet++;
+      if (energy < n * 0.01 || 2 * (sine * sine + cosine * cosine) < 0.6 * energy * n) continue;
+      const frame = start / n;
+      if (frame - last < 5) continue;
+      repeats = Math.abs(frame - last - 50) <= 3 && quiet >= 15 ? repeats + 1 : 1;
+      last = frame;
+      quiet = 0;
+      if (repeats >= 4) return true;
+    }
+    return false;
   }
 
   async function setup(request) {
@@ -99,6 +137,51 @@
     }
   }
 
+  // Only exchange descriptions and candidates between these two in-page peers.
+  async function loopback(track, trial) {
+    const tx = new RTCPeerConnection({iceServers: []});
+    const rx = new RTCPeerConnection({iceServers: []});
+    const sink = new Audio();
+    sink.muted = true;
+    let poll;
+    trial.close = () => {
+      clearInterval(poll);
+      sink.pause();
+      sink.srcObject = null;
+      rx.getReceivers().forEach(r => r.track?.stop());
+      tx.close();
+      rx.close();
+    };
+    tx.addTrack(track);
+    for (const [from, to] of [[tx, rx], [rx, tx]]) {
+      await from.setLocalDescription();
+      if (from.iceGatheringState !== 'complete') {
+        await new Promise(resolve => {
+          from.onicegatheringstatechange = () => {
+            if (from.iceGatheringState === 'complete') resolve();
+          };
+        });
+      }
+      if (active !== trial) return;
+      await to.setRemoteDescription(from.localDescription);
+    }
+    const incoming = rx.getReceivers()[0].track;
+    if (incoming.muted) await new Promise(resolve => incoming.onunmute = resolve);
+    if (active !== trial) return;
+    // Chromium needs a playout sink to drive its remote track. Never monitor the live mic.
+    sink.srcObject = new MediaStream([incoming]);
+    await sink.play();
+    if (active !== trial) return;
+    poll = setInterval(async () => {
+      const report = await rx.getStats().catch(() => null);
+      const got = report && Array.from(report.values()).find(r => r.type === 'inbound-rtp');
+      if (active === trial && got) {
+        stats.textContent = '로컬 WebRTC 수신 패킷 ' + got.packetsReceived + ', 손실 ' + got.packetsLost;
+      }
+    }, 500);
+    return sink.srcObject;
+  }
+
   async function run(button) {
     const trial = active = {};
     const player = button.parentNode.querySelector('audio');
@@ -110,6 +193,7 @@
     player.removeAttribute('src');
     player.load();
     detail.textContent = '';
+    stats.textContent = '';
     statusText.textContent = '가상 마이크를 여는 중입니다. Mac의 오디오 권한 요청을 확인하세요.';
     stopButton.hidden = false;
     let stream, context, recorder, timer, timeout;
@@ -119,6 +203,7 @@
       clearInterval(timer);
       clearTimeout(timeout);
       if (recorder?.state === 'recording') recorder.stop();
+      trial.close?.();
       release(stream);
       context?.close();
       stopButton.hidden = meter.hidden = true;
@@ -141,11 +226,22 @@
         trial.stop();
         statusText.textContent = '시험 도중 입력이 끊겼습니다. 가상 마이크를 다시 확인하세요.';
       };
+      let received = stream;
+      if (rtc) {
+        statusText.textContent = '로컬 WebRTC 연결 중입니다.';
+        timeout = setTimeout(() => {
+          trial.stop();
+          statusText.textContent = '로컬 WebRTC 연결 시간이 초과되었습니다.';
+        }, 10000);
+        received = await loopback(track, trial);
+        if (active !== trial) return;
+        clearTimeout(timeout);
+      }
       context = new AudioContext();
       const analyser = context.createAnalyser();
-      context.createMediaStreamSource(stream).connect(analyser);
+      context.createMediaStreamSource(received).connect(analyser);
       const samples = new Float32Array(analyser.fftSize);
-      recorder = new MediaRecorder(stream);
+      recorder = new MediaRecorder(received);
       recorder.onerror = () => {
         if (active !== trial) return;
         trial.stop();
@@ -168,9 +264,13 @@
             for (const sample of decoded.getChannelData(i)) max = Math.max(max, Math.abs(sample));
           }
           const db = 20 * Math.log10(max);
-          detail.textContent += db <= -72
-            ? ' / 클립 전체가 -72 dBFS 이하입니다. 예문을 보냈다면 시스템 오디오 권한을 확인하고 다른 브라우저에서도 시험하세요.'
-            : ' / 클립 최대 ' + db.toFixed(1) + ' dBFS';
+          if (db <= -72) {
+            detail.textContent += ' / 클립 전체가 -72 dBFS 이하입니다. 장치 선택과 마이크 권한을 확인하세요. 통합 장치는 시스템 오디오 권한도 필요합니다.';
+          } else if (hasTestTone(decoded.getChannelData(0), decoded.sampleRate)) {
+            detail.textContent += ' / 0.5초 간격의 반복 신호음이 감지됐습니다. Mac 사운드 설정에서 기본 입력을 선택한 뒤 브라우저를 다시 여세요. 입력이 없다면 앱의 회의 연결 방법에서 전용 마이크 설치 안내를 확인하세요.';
+          } else {
+            detail.textContent += ' / 클립 최대 ' + db.toFixed(1) + ' dBFS. 재생해서 예문을 확인하세요.';
+          }
         } catch {
           if (player.src === src) detail.textContent += ' / 클립 분석 불가';
         }

@@ -1,7 +1,7 @@
 import AVFoundation
 import CoreAudio
 
-/// A public input-only device. Its only source is this process's muted output.
+/// Use the installed microphone when present. Otherwise publish a muted process tap.
 @MainActor
 final class VirtualMicrophone {
     static let name = "Speech Relay Mic"
@@ -9,16 +9,30 @@ final class VirtualMicrophone {
     private static let tapName = "Speech Relay Translation"
     private static func deviceUID(_ uuid: UUID) -> String { "app.speechrelay.mic." + uuid.uuidString }
 
-    private let registration = AVAudioEngine()
-    private let process: AudioObjectID
-    private let uuid: UUID
+    private var registration: AVAudioEngine?
+    private var process: AudioObjectID = 0
+    private var uuid = UUID()
     private var tap: AudioObjectID = 0
     private(set) var device: AudioObjectID = 0
-    var uid: String { Self.deviceUID(uuid) }
+    let feed: AudioDevice?
+    var uid: String { feed == nil ? Self.deviceUID(uuid) : AudioDevice.driverUID }
 
     init(defaults: UserDefaults) throws {
+        let devices = AudioDevices.scan()
+        if let input = devices.driverInput {
+            guard let output = devices.driverFeed else {
+                throw RelayError("Speech Relay Mic 드라이버 연결을 확인하고 Mac을 재시동하세요.")
+            }
+            feed = output
+            device = input.object
+            try verify()
+            return
+        }
+        feed = nil
+        guard devices.preview != nil else { throw RelayError.physicalOutput }
         // Initialize the process's audio client before asking the HAL for its process object.
-        _ = registration.outputNode
+        registration = AVAudioEngine()
+        _ = registration?.outputNode
         guard let client = try AudioHardwareSystem.shared.process(for: getpid()) else {
             throw RelayError("이 앱의 오디오 출력을 찾지 못했습니다.")
         }
@@ -26,7 +40,6 @@ final class VirtualMicrophone {
         if let saved = Self.savedUUID(defaults) {
             uuid = saved
         } else {
-            uuid = UUID()
             defaults.set(uuid.uuidString, forKey: Self.key)
         }
 
@@ -65,7 +78,23 @@ final class VirtualMicrophone {
 
     // The tap and the aggregate are public, so a different process can edit or remove them.
     func verify() throws {
-        guard device != 0, tap != 0 else { throw RelayError.deviceChanged }
+        guard device != 0 else { throw RelayError.deviceChanged }
+        if let feed {
+            let input = AudioHardwareDevice(id: device)
+            let output = AudioHardwareDevice(id: feed.object)
+            guard try input.uid == uid, try input.name == Self.name, try input.isAlive,
+                  try input.transportType == kAudioDeviceTransportTypeVirtual, try !input.isHidden,
+                  try input.inputStreamConfiguration.map(\.mNumberChannels) == [1],
+                  try input.outputStreamConfiguration.isEmpty, try input.canBeDefaultInputDevice,
+                  try output.uid == AudioDevice.feedUID, try output.isAlive, try output.isHidden,
+                  try output.transportType == kAudioDeviceTransportTypeVirtual,
+                  try output.inputStreamConfiguration.isEmpty,
+                  try output.outputStreamConfiguration.map(\.mNumberChannels) == [1],
+                  try input.nominalSampleRate == 48_000, try output.nominalSampleRate == 48_000
+            else { throw RelayError.deviceChanged }
+            return
+        }
+        guard tap != 0 else { throw RelayError.deviceChanged }
         let input = AudioHardwareAggregateDevice(id: device)
         let audioTap = AudioHardwareTap(id: tap)
         let description = try audioTap.description
@@ -90,6 +119,11 @@ final class VirtualMicrophone {
     }
 
     func close() throws {
+        if feed != nil {
+            // The installed device belongs to HAL. Disconnect only this session.
+            device = 0
+            return
+        }
         // Stop the player first. Shut down the public input before removing the mute.
         if device != 0, (try? AudioHardwareDevice(id: device).uid) == uid {
             try Self.check(AudioHardwareDestroyAggregateDevice(device))

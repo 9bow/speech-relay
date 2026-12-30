@@ -2,6 +2,9 @@ import CoreAudio
 import Foundation
 
 struct AudioDevice: Identifiable, Equatable, Sendable {
+    static let driverUID = "app.speechrelay.driver.input"
+    static let feedUID = "app.speechrelay.driver.feed"
+
     let id: String
     let object: AudioDeviceID
     let name: String
@@ -17,7 +20,8 @@ struct AudioDevice: Identifiable, Equatable, Sendable {
     }
 
     var isCable: Bool {
-        transport == kAudioDeviceTransportTypeVirtual && hasInput && hasOutput
+        transport == kAudioDeviceTransportTypeVirtual && hasInput && hasOutput &&
+            id != Self.driverUID && id != Self.feedUID
     }
 }
 
@@ -29,6 +33,15 @@ struct AudioDevices: Equatable, Sendable {
 
     var microphones: [AudioDevice] { devices.filter { $0.isPhysical && $0.hasInput } }
     var cables: [AudioDevice] { devices.filter(\.isCable) }
+    var driverInput: AudioDevice? { devices.first { $0.id == AudioDevice.driverUID } }
+    var driverFeed: AudioDevice? {
+        guard let mic = driverInput, mic.transport == kAudioDeviceTransportTypeVirtual,
+              mic.hasInput, !mic.hasOutput else { return nil }
+        return devices.first {
+            $0.id == AudioDevice.feedUID && $0.object != mic.object && $0.transport == kAudioDeviceTransportTypeVirtual &&
+            !$0.hasInput && $0.hasOutput && $0.object != defaultOutput && $0.object != alertsOutput
+        }
+    }
     var preview: AudioDevice? {
         devices.first { $0.object == defaultOutput && $0.isPhysical && $0.hasOutput }
     }
@@ -38,6 +51,7 @@ struct AudioDevices: Equatable, Sendable {
         if let input, !microphones.contains(where: { $0.object == input.object && $0.id == input.id }) {
             return false
         }
+        if output.id == AudioDevice.feedUID { return driverFeed == output }
         if output.isCable {
             return output.object != defaultOutput && output.object != alertsOutput &&
                 cables.contains { $0.object == output.object && $0.id == output.id }
@@ -52,8 +66,12 @@ struct AudioDevices: Equatable, Sendable {
         return input
     }
 
-    func physicalRoute(microphone: String) throws -> (input: AudioDevice, output: AudioDevice) {
+    func physicalRoute(microphone: String, feed: AudioDevice? = nil) throws -> (input: AudioDevice, output: AudioDevice) {
         let input = try physicalMicrophone(microphone)
+        if let feed {
+            guard feed == driverFeed else { throw RelayError.deviceChanged }
+            return (input, feed)
+        }
         guard let preview else { throw RelayError.physicalOutput }
         return (input, preview)
     }
@@ -71,7 +89,12 @@ struct AudioDevices: Equatable, Sendable {
 
     static func scan() -> Self {
         let system = AudioHardwareSystem.shared
-        let devices = (try? system.devices) ?? []
+        var devices = (try? system.devices) ?? []
+        // HAL deliberately omits the driver's private playback endpoint from the system list.
+        if let feed = try? system.device(forUID: AudioDevice.feedUID),
+           (try? feed.isHidden) == true, !devices.contains(where: { $0.id == feed.id }) {
+            devices.append(feed)
+        }
         let available = devices.compactMap { device -> AudioDevice? in
             guard (try? device.isAlive) == true else { return nil }
             let inputs = (try? device.inputStreamConfiguration) ?? []

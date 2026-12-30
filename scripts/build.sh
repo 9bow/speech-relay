@@ -11,6 +11,9 @@ cp "$bin/SpeechRelay" "$contents/MacOS/"
 cp Resources/Info.plist "$contents/"
 cp Resources/BrowserCheck.html "$contents/Resources/"
 cp Resources/ThirdPartyNotices.txt "$contents/Resources/"
+scripts/build-driver.sh
+version="$(plutil -extract CFBundleShortVersionString raw Resources/Info.plist)"
+cp "dist/SpeechRelay-Mic-$version-macos-arm64.pkg" "$contents/Resources/SpeechRelay-Mic.pkg"
 scripts/prepare-phonon.sh "$contents/Resources/Phonon"
 plutil -lint "$contents/Info.plist"
 

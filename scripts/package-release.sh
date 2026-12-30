@@ -45,5 +45,24 @@ while read -r hash file; do
     phonon+=("$resources/Phonon/$file")
 done < ../scripts/phonon.sha256
 package_bundle 'Speech Relay.app' SpeechRelay 'Speech Relay.app/Contents/Resources/AppIcon.icns' \
-    "$resources/BrowserCheck.html" "$resources/ThirdPartyNotices.txt" "${phonon[@]}"
+    "$resources/BrowserCheck.html" "$resources/ThirdPartyNotices.txt" "$resources/SpeechRelay-Mic.pkg" "${phonon[@]}"
+cmp "$stage/check/$resources/SpeechRelay-Mic.pkg" "SpeechRelay-Mic-$version-macos-arm64.pkg"
 package_bundle 'Speech Relay Receiver.app' SpeechRelay-Receiver
+
+# The kit includes the exact three individual assets and an isolated web-only directory.
+kit="SpeechRelay-Chrome-Check-v$version"
+mkdir -p "$stage/$kit/web"
+cp ../docs/BrowserCheck.md "$stage/$kit/README.md"
+cp "$resources/BrowserCheck.html" "$stage/$kit/web/PackagedCheck.html"
+sed '/^<\/html>$/d' "$resources/BrowserCheck.html" > "$stage/$kit/web/BrowserCheck.html"
+cat ../scripts/replay-check.html >> "$stage/$kit/web/BrowserCheck.html"
+for file in "SpeechRelay-$version-macos-arm64.zip" "SpeechRelay-Receiver-$version-macos-arm64.zip" \
+            "SpeechRelay-Mic-$version-macos-arm64.pkg"; do
+    cp "$file" "$file.sha256" "$stage/$kit/"
+done
+(cd "$stage/$kit" && shasum -a 256 -c ./*.sha256)
+(cd "$stage" && COPYFILE_DISABLE=1 /usr/bin/zip -q -0 "$kit.zip" "$kit/"*.* "$kit/web/"*.html)
+unzip -tq "$stage/$kit.zip"
+mv "$stage/$kit.zip" .
+shasum -a 256 "$kit.zip" > "$kit.zip.sha256"
+shasum -a 256 -c "$kit.zip.sha256"

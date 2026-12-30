@@ -26,7 +26,7 @@ struct VirtualMicrophoneTests {
         try #require(!mic.isInUse, "Close other microphone listeners before testing")
         model.start(.meetingExample)
         #expect(!model.active)
-        #expect(model.message?.contains("시스템 오디오") == true)
+        #expect(model.message == RelayError.noReader.message)
         #expect(model.lines.isEmpty)
         #expect(model.latency == nil)
         #expect(model.lastReview == nil)
@@ -48,12 +48,25 @@ struct VirtualMicrophoneTests {
         #expect(try !device.isHidden)
         #expect(try device.inputStreamConfiguration.map(\.mNumberChannels) == [1])
         #expect(try device.outputStreamConfiguration.isEmpty)
-        if before.defaultInput == 0 {
+        if let feed = mic.feed {
+            #expect(feed == before.driverFeed)
+            #expect(try device.nominalSampleRate == 48_000)
+            #expect(try device.canBeDefaultInputDevice)
+            #expect(try AudioHardwareDevice(id: feed.object).isHidden)
+            let playback = try Playback(device: feed, rate: 24_000, virtualMic: mic)
+            defer { playback.stop() }
+            #expect(!mic.isInUse, "Opening the hidden feed must not count as a listener")
+            if let speaker = before.preview {
+                #expect(throws: RelayError.self) { try Playback(device: speaker, rate: 24_000, virtualMic: mic) }
+            }
+        } else if before.defaultInput == 0 {
             #expect(try device.nominalSampleRate == 44_100)
             #expect(AudioDevices.scan().defaultInput == 0)
         }
         #expect(AudioDevices.scan().defaultOutput == before.defaultOutput)
-        #expect(throws: RelayError.self) { try VirtualMicrophone.recover(defaults: defaults) }
+        if mic.feed == nil {
+            #expect(throws: RelayError.self) { try VirtualMicrophone.recover(defaults: defaults) }
+        }
         try mic.verify()
         for mode in [SessionModel.Mode.example, .voiceTest] {
             model.start(mode)
@@ -66,14 +79,14 @@ struct VirtualMicrophoneTests {
         #expect(model.virtualMic == nil)
         #expect(throws: RelayError.self) { try mic.verify() }
         try await Task.sleep(for: .milliseconds(350))
-        #expect(!AudioDevices.scan().devices.contains { $0.id == mic.uid })
+        #expect(AudioDevices.scan().devices.contains { $0.id == mic.uid } == (mic.feed != nil))
         model.enableMicrophone()
         let next = try #require(model.virtualMic)
         #expect(next.uid == mic.uid)
         model.shutdown()
         try await Task.sleep(for: .milliseconds(350))
         let after = AudioDevices.scan()
-        #expect(!after.devices.contains { $0.id == mic.uid })
+        #expect(after.devices.contains { $0.id == mic.uid } == (mic.feed != nil))
         #expect(after.defaultInput == before.defaultInput)
         #expect(after.defaultOutput == before.defaultOutput)
         #expect(after.alertsOutput == before.alertsOutput)
@@ -85,6 +98,7 @@ struct VirtualMicrophoneTests {
         model.enableMicrophone()
         defer { model.shutdown() }
         let mic = try #require(model.virtualMic)
+        guard mic.feed == nil else { return } // Only the temporary aggregate can be removed.
         let uid = mic.uid
         try #require(AudioHardwareDestroyAggregateDevice(mic.device) == noErr)
         try await Task.sleep(for: .milliseconds(350))
@@ -93,8 +107,17 @@ struct VirtualMicrophoneTests {
         #expect(!model.active)
         #expect(model.routeIssue != nil)
         #expect(model.message == RelayError.deviceChanged.message)
-        let taps = try AudioHardwareSystem.shared.taps
-        #expect(!taps.contains { tap in (try? tap.uid).map { uid.hasSuffix($0) } ?? false })
+        // HAL can acknowledge destruction before the public tap list is refreshed.
+        func tapIsListed() throws -> Bool {
+            try AudioHardwareSystem.shared.taps.contains { tap in
+                (try? tap.uid).map { uid.hasSuffix($0) } ?? false
+            }
+        }
+        for _ in 0..<50 {
+            if try !tapIsListed() { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(try !tapIsListed())
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["RELAY_PUBLIC_MIC_TEST"] == "1" &&
@@ -174,6 +197,7 @@ struct VirtualMicrophoneTests {
         #expect(model.lines.contains { $0.translation?.lowercased().contains("meeting") == true })
 
         // Disconnect while the next phrase is still being recognized.
+        guard mic.feed == nil else { return }
         model.start(.meetingExample)
         for _ in 0..<100 where model.phase == .preparingExample { try await Task.sleep(for: .milliseconds(50)) }
         try #require(model.phase == .sendingExample)

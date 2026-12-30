@@ -134,22 +134,28 @@ private func measure(update: @MainActor @Sendable (Float, Int) -> Void) async th
 
 private func openInput(update: @MainActor @Sendable (Float, Int) -> Void) async throws {
     let matches = try AudioHardwareSystem.shared.devices.filter {
-        (try? $0.uid.hasPrefix("app.speechrelay.mic.")) == true &&
-        (try? $0.name) == "Speech Relay Mic" &&
-        (try? $0.transportType) == kAudioDeviceTransportTypeAggregate
+        guard (try? $0.name) == "Speech Relay Mic", let uid = try? $0.uid else { return false }
+        return (uid.hasPrefix("app.speechrelay.mic.") && (try? $0.transportType) == kAudioDeviceTransportTypeAggregate)
+            || (uid == "app.speechrelay.driver.input" && (try? $0.transportType) == kAudioDeviceTransportTypeVirtual)
     }
     guard matches.count == 1, let device = matches.first,
           try device.inputStreamConfiguration.map(\.mNumberChannels) == [1],
           try device.outputStreamConfiguration.isEmpty else {
         throw ReceiverError("Speech Relay Mic을 하나만 켠 다음 다시 시도하세요.")
     }
-    let composition = try AudioHardwareAggregateDevice(id: device.id).composition
-    let taps = composition[kAudioAggregateDeviceTapListKey] as? [[String: Any]]
-    let hardware = composition[kAudioAggregateDeviceSubDeviceListKey] as? [Any]
-    guard hardware?.isEmpty != false, taps?.count == 1,
-          let uid = taps?.first?[kAudioSubTapUIDKey] as? String,
-          try device.uid == "app.speechrelay.mic." + uid
-    else { throw ReceiverError("가상 마이크의 구성이 변경되었습니다. 장치를 다시 켜세요.") }
+    if try device.transportType == kAudioDeviceTransportTypeAggregate {
+        let composition = try AudioHardwareAggregateDevice(id: device.id).composition
+        let taps = composition[kAudioAggregateDeviceTapListKey] as? [[String: Any]]
+        let hardware = composition[kAudioAggregateDeviceSubDeviceListKey] as? [Any]
+        guard hardware?.isEmpty != false, taps?.count == 1,
+              let uid = taps?.first?[kAudioSubTapUIDKey] as? String,
+              try device.uid == "app.speechrelay.mic." + uid
+        else { throw ReceiverError("가상 마이크의 구성이 변경되었습니다. 장치를 다시 켜세요.") }
+    } else {
+        guard try device.uid == "app.speechrelay.driver.input", try device.nominalSampleRate == 48_000,
+              try !device.isHidden, try device.canBeDefaultInputDevice
+        else { throw ReceiverError("Speech Relay Mic 드라이버 연결을 확인하세요.") }
+    }
     let peak = Atomic<UInt32>(0)
     let received = Atomic<Bool>(false)
     var token: AudioDeviceIOProcID?

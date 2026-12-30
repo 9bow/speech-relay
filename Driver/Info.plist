@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleExecutable</key>
+    <string>SpeechRelay</string>
+    <key>CFBundleIdentifier</key>
+    <string>app.speechrelay.driver</string>
+    <key>CFBundleName</key>
+    <string>Speech Relay Mic</string>
+    <key>CFBundlePackageType</key>
+    <string>BNDL</string>
+    <key>CFPlugInFactories</key>
+    <dict>
+        <key>E99A3F0B-274B-4C5A-A4EF-13FB390B0E2B</key>
+        <string>SpeechRelayFactory</string>
+    </dict>
+    <key>CFPlugInTypes</key>
+    <dict>
+        <key>443ABAB8-E7B3-491A-B985-BEB9187030DB</key>
+        <array>
+            <string>E99A3F0B-274B-4C5A-A4EF-13FB390B0E2B</string>
+        </array>
+    </dict>
+</dict>
+</plist>
