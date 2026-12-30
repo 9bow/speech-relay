@@ -2,9 +2,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-swift build --disable-keychain --disable-netrc -c release --product SpeechRelay "$@"
 bin="$(swift build -c release "$@" --show-bin-path)"
 buildRoot="$(dirname "$(dirname "$bin")")"
+if [[ ! -f "$buildRoot/checkouts/speech-swift/Sources/CosyVoiceTTS/LLM.swift" ]]; then
+    swift package --disable-keychain --disable-netrc --scratch-path "$buildRoot" resolve
+fi
+overlay="$(bash scripts/cosy/overlay.sh "$buildRoot")"
+swift build --disable-keychain --disable-netrc -c release --product SpeechRelay "$@" \
+    -Xswiftc -DCOSY_STREAM -Xswiftc -vfsoverlay -Xswiftc "$overlay"
 app="dist/Speech Relay.app"
 contents="$app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources"

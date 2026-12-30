@@ -8,7 +8,7 @@ A one-way, on-device interpreter for meetings on Apple Silicon Macs running macO
 
 ## Try it
 
-Download the main ZIP and matching SHA-256 file from [Releases](https://github.com/9bow/speech-relay/releases). Check the archive in its download directory with `shasum -a 256 -c SpeechRelay-0.5.1-macos-arm64.zip.sha256`. Unzip it and open **Speech Relay.app**. The ZIP includes the optional Speech Relay Mic installer. You can also download the matching PKG and its checksum separately. The installer is unsigned. The app uses an ad hoc signature and is not notarized. Stop if macOS blocks installation.
+Download the main ZIP and matching SHA-256 file from [Releases](https://github.com/9bow/speech-relay/releases). Check the archive in its download directory with `shasum -a 256 -c SpeechRelay-0.5.2-macos-arm64.zip.sha256`. Unzip it and open **Speech Relay.app**. The ZIP includes the optional Speech Relay Mic installer. You can also download the matching PKG and its checksum separately. The installer is unsigned. The app uses an ad hoc signature and is not notarized. Stop if macOS blocks installation.
 
 To change the interface, choose **Settings > App language** and press **Save**. The input and output languages are independent of this choice.
 
@@ -82,9 +82,9 @@ Speech Relay automatically uses the installed **Speech Relay Mic** driver when a
 | Route | When to use it | What the receiving app opens |
 | --- | --- | --- |
 | Temporary aggregate | Try this first if your Mac has a working default input | A muted tap of the app output. The browser may also need macOS system audio permission. |
-| Optional [SpeechRelay-Mic installer](https://github.com/9bow/speech-relay/releases/download/v0.5.1/SpeechRelay-Mic-0.5.1-macos-arm64.pkg) | A Mac with no eligible default input, or a browser that cannot read the tap | A 48 kHz mono virtual microphone. The app writes to a separate hidden output that cannot become a system speaker. |
+| Optional [SpeechRelay-Mic installer](https://github.com/9bow/speech-relay/releases/download/v0.5.2/SpeechRelay-Mic-0.5.2-macos-arm64.pkg) | A Mac with no eligible default input, or a browser that cannot read the tap | A 48 kHz mono virtual microphone. The app writes to a separate hidden output that cannot become a system speaker. |
 
-The main app includes the [HAL plug-in](https://developer.apple.com/documentation/coreaudio/creating-an-audio-server-driver-plug-in) installer. Open **Meeting setup > Open mic installer** to review it in Installer. If downloading the standalone package, verify the [checksum](https://github.com/9bow/speech-relay/releases/download/v0.5.1/SpeechRelay-Mic-0.5.1-macos-arm64.pkg.sha256) before opening it. The installer is unsigned and the plug-in uses an ad hoc signature. Stop if macOS blocks installation. Installation requires administrator approval and a restart. No driver installs automatically. See [installation, verification and removal](docs/BrowserCheck.md).
+The main app includes the [HAL plug-in](https://developer.apple.com/documentation/coreaudio/creating-an-audio-server-driver-plug-in) installer. Open **Meeting setup > Open mic installer** to review it in Installer. If downloading the standalone package, verify the [checksum](https://github.com/9bow/speech-relay/releases/download/v0.5.2/SpeechRelay-Mic-0.5.2-macos-arm64.pkg.sha256) before opening it. The installer is unsigned and the plug-in uses an ad hoc signature. Stop if macOS blocks installation. Installation requires administrator approval and a restart. No driver installs automatically. See [installation, verification and removal](docs/BrowserCheck.md).
 
 Keep an existing physical default input. If **System Settings > Sound > Input** has no selection after installation, select **Speech Relay Mic** there and reopen the browser. The app never sets system defaults. Expect **Meeting mic (driver)** when the plug-in is present. Re-select the named microphone in Meet after changing routes because the devices have different IDs.
 
@@ -197,7 +197,7 @@ RELAY_MLX_MODELS="$HOME/Library/Application Support/Speech Relay" \
 
 The [Build Release workflow](.github/workflows/release.yml) follows the manual build and tag publication model used by [9bow/OST](https://github.com/9bow/OST/blob/main/.github/workflows/release.yml). Run it on a branch with publishing off to test and store a workflow artifact. To publish, update the bundle version in `Resources/Info.plist`, add `docs/releases/v<VERSION>.md`, push a matching version tag, and dispatch **Build Release** on that tag with **publish** enabled. The macOS job runs the default tests, builds both apps and the driver, runs the plug-in in a test host, checks signatures after extraction, synthesizes speech with the packaged model and generates the browser kit and checksums. Only the main app ZIP, optional microphone PKG and their two SHA-256 files are uploaded. Keep the receiver and browser kit out of the release notes and downloads. Only the release job can write repository contents.
 
-To reproduce the package checks locally, run `RELEASE_TAG=v0.5.1 ./scripts/package-release.sh`. The two app archives contain only the app bundles. Session data, generated examples and local preferences stay outside the archives.
+To reproduce the package checks locally, run `RELEASE_TAG=v0.5.2 ./scripts/package-release.sh`. The two app archives contain only the app bundles. Session data, generated examples and local preferences stay outside the archives.
 
 ## Adding models
 

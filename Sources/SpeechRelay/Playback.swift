@@ -2,12 +2,19 @@ import AVFoundation
 
 @MainActor
 final class Playback: AudioOutput {
+    // The first 17 tokens provide 680 ms at normal speed. If generation
+    // is slower, allow up to two more chunks of deficit before starting.
+    nonisolated static func cloneReserve(chunkTime: Duration, speed: Double) -> Duration {
+        let deficit = chunkTime - .seconds(0.68 / speed)
+        return min(.seconds(2), max(.milliseconds(220), deficit * 2))
+    }
+
     private let engine: AVAudioEngine
     private let player = AVAudioPlayerNode()
     private let device: AudioDevice
     private let virtualMic: VirtualMicrophone?
     private let format: AVAudioFormat
-    private let pendingLimit: Int
+    private let framesPerSecond: Double
     private var pending = 0
     private var generation = 0
     private var stopped = false
@@ -25,7 +32,7 @@ final class Playback: AudioOutput {
             throw RelayError.audioFormat
         }
         format = mono
-        pendingLimit = Int(rate * speed * 0.45)
+        framesPerSecond = rate * speed
         let unit = engine.outputNode.auAudioUnit
         try unit.setDeviceID(device.object)
         guard unit.deviceID == device.object else { throw RelayError.deviceChanged }
@@ -48,7 +55,8 @@ final class Playback: AudioOutput {
 
     func enqueue(_ block: VoiceBlock, played: Played? = nil) async throws {
         try Task.checkCancellation()
-        // Keep a small playout buffer, without queuing minutes of stale speech.
+        // Let the next clone start synthesizing while the current sentence plays.
+        let pendingLimit = Int(framesPerSecond * (block.cloneChunkTime != nil ? 4.5 : 0.45))
         while engine.isRunning && pending > pendingLimit {
             try await Task.sleep(for: .milliseconds(15))
         }
@@ -82,7 +90,14 @@ final class Playback: AudioOutput {
                 if !self.stopped && self.engine.isRunning && type == .dataPlayedBack { played?() }
             }
         }
-        if !player.isPlaying { player.play() }
+        if !player.isPlaying {
+            // Allow a short reserve for jitter while synthesis continues independently.
+            if let time = block.cloneChunkTime {
+                try await Task.sleep(for: Self.cloneReserve(chunkTime: time, speed: framesPerSecond / block.rate))
+                guard !stopped, engine.isRunning else { throw RelayError.deviceChanged }
+            }
+            player.play()
+        }
     }
 
     func drain() async throws {

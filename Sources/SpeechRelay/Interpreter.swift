@@ -22,6 +22,7 @@ struct Transcript: Sendable {
 }
 
 struct VoiceBlock: Sendable {
+    var cloneChunkTime: Duration? = nil
     let samples: [Float]
     let rate: Double
 }

@@ -36,11 +36,40 @@ final class CosyVoice: OutputVoice {
     static let personal = "cosyvoice3/personal"
     static func preset(_ speaker: PhononSpeaker) -> String { "cosyvoice3/" + speaker.rawValue }
 
+    private static let clearEnglish = "Speak clearly in English."
+
     static func instruction(id: String, source: Language, target: Language) -> String {
         id == personal && source == .korean && target == .english
-            ? "Speak clearly in English." : "You are a helpful assistant."
+            ? clearEnglish : "You are a helpful assistant."
     }
 
+    // Keep short fragments with the following sentence, as in the model's long-form path.
+    static func sentences(_ text: String) -> [String] {
+        var parts = [String]()
+        var pending = ""
+        text.enumerateSubstrings(in: text.startIndex..<text.endIndex, options: .bySentences) { sentence, _, _, _ in
+            guard let sentence else { return }
+            if !pending.isEmpty { pending += " " }
+            pending += sentence.trimmingCharacters(in: .whitespacesAndNewlines)
+            if pending.split(whereSeparator: { $0.isWhitespace }).count >= 6 {
+                parts.append(pending)
+                pending = ""
+            }
+        }
+        if !pending.isEmpty { parts.append(pending) }
+        return parts.count > 1 ? parts : [text]
+    }
+
+    nonisolated static func promptStart(tokens: Int, frames: Int, samples: [Float], rate: Int) -> Int {
+        // Keep the entire prompt for quiet endings or unexpected token/mel alignment.
+        let start = tokens - 75
+        guard start > 0, abs(frames - tokens * 2) <= 2 else { return 0 }
+        let tail = samples.suffix(3 * rate)
+        let energy = tail.reduce(Float.zero) { $0 + $1 * $1 }
+        return energy > Float(tail.count) * 0.00001 ? start : 0
+    }
+
+    private var shortPrompt: Bool { instruction == Self.clearEnglish }
     private let instruction: String
     let identity: (name: String, id: String)
     private let pack: CosyPack
@@ -115,13 +144,17 @@ final class CosyVoice: OutputVoice {
         let work = Task {
             do {
                 if await !engine.prepared {
-                    try await engine.prepare(pack, reference: reference())
+                    try await engine.prepare(pack, reference: reference(), shortPrompt: shortPrompt)
                 }
-                let samples = try await engine.render(text, language: language, instruction: instruction)
-                for start in stride(from: 0, to: samples.count, by: 1920) {
+                let parts = shortPrompt ? Self.sentences(text) : [text]
+                for (index, part) in parts.enumerated() {
                     try Task.checkCancellation()
-                    let end = min(start + 1920, samples.count)
-                    sink.yield(VoiceBlock(samples: Array(samples[start..<end]), rate: 24_000))
+                    try await engine.render(part, language: language, instruction: instruction,
+                                            streamEnglish: shortPrompt, sink: sink)
+                    if index + 1 < parts.count {
+                        // Match the model's 200 ms inter-sentence gap.
+                        sink.yield(VoiceBlock(samples: Array(repeating: 0, count: 4800), rate: 24_000))
+                    }
                 }
                 sink.finish()
             } catch {
@@ -144,7 +177,7 @@ private actor NativeCosyEngine {
     private var voice: (CosyVoiceTTSModel, CosyVoiceVoiceProfile)?
     var prepared: Bool { voice != nil }
 
-    func prepare(_ pack: CosyPack, reference: CosyReference) async throws {
+    func prepare(_ pack: CosyPack, reference: CosyReference, shortPrompt: Bool) async throws {
         try pack.verify()
         let model = try await CosyVoiceTTSModel.fromPretrained(
             modelId: "aufklarer/CosyVoice3-0.5B-MLX-8bit-full", cacheDir: pack.root, offlineMode: true)
@@ -157,15 +190,44 @@ private actor NativeCosyEngine {
         let samples = reference.audio.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
         let profile = try model.extractVoiceProfile(audio: samples, sampleRate: Int(reference.rate),
             speechTokenizer: tokenizer, camppSpeaker: speaker, referenceTranscript: reference.transcript)
-        voice = (model, profile)
+        // In instruction mode only the flow model consumes the acoustic prompt.
+        // Preserve the full speaker embedding and the original token/mel end alignment.
+        if shortPrompt, let tokens = profile.promptToken, let mel = profile.promptFeat {
+            let start = CosyVoice.promptStart(tokens: tokens.dim(1), frames: mel.dim(2),
+                                              samples: samples, rate: Int(reference.rate))
+            voice = (model, CosyVoiceVoiceProfile(speakerEmbedding: profile.speakerEmbedding,
+                promptToken: tokens[0..., start...], promptFeat: mel[0..., 0..., (start * 2)...],
+                promptText: profile.promptText))
+        } else {
+            voice = (model, profile)
+        }
     }
 
-    func render(_ text: String, language: String, instruction: String) throws -> [Float] {
+    func render(_ text: String, language: String, instruction: String, streamEnglish: Bool,
+                sink: AsyncThrowingStream<VoiceBlock, Error>.Continuation) throws {
         try Task.checkCancellation()
         guard let (model, profile) = voice else { throw RelayError.cosy }
-        let samples = model.synthesize(text: text, voiceProfile: profile, language: language, instruction: instruction)
-        try Task.checkCancellation()
-        guard !samples.isEmpty, samples.allSatisfy(\.isFinite) else { throw RelayError.cosy }
-        return samples
+        func emit(_ samples: [Float], chunkTime: Duration? = nil) throws {
+            guard !samples.isEmpty, samples.allSatisfy(\.isFinite) else { throw RelayError.cosy }
+            for start in stride(from: 0, to: samples.count, by: 1920) {
+                try Task.checkCancellation()
+                let end = min(start + 1920, samples.count)
+                let block = VoiceBlock(cloneChunkTime: chunkTime, samples: Array(samples[start..<end]), rate: 24_000)
+                if case .terminated = sink.yield(block) { throw CancellationError() }
+            }
+        }
+        #if COSY_STREAM
+        // Keep the model's long-form segmentation for oversized sentences.
+        if streamEnglish, text.split(whereSeparator: { $0.isWhitespace }).count <= 25 {
+            var previous = ContinuousClock.now
+            try model.streamEnglishClone(text, profile: profile, instruction: instruction) { chunk in
+                let now = ContinuousClock.now
+                try emit(chunk, chunkTime: previous.duration(to: now))
+                previous = now
+            }
+            return
+        }
+        #endif
+        try emit(model.synthesize(text: text, voiceProfile: profile, language: language, instruction: instruction))
     }
 }

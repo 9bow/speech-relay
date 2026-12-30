@@ -18,6 +18,7 @@ The following OST license and upstream notices cover those libraries.
 https://github.com/9bow/OST/tree/v0.3.9
 
 CosyVoiceTTS from soniqo/speech-swift (Apache License 2.0)
+Modified by Speech Relay to expose speech tokens and render incremental audio.
 https://github.com/soniqo/speech-swift/tree/6c4f029837462f0277d71b5258d6a47c54a62c88
 Optional models downloaded separately (Apache License 2.0):
 https://huggingface.co/aufklarer/CosyVoice3-0.5B-MLX-8bit-full

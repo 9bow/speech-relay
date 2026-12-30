@@ -15,6 +15,55 @@ struct CosyVoiceTests {
         }
     }
 
+    @Test func alignedPromptKeepsTheSpeakerAndFallsBackForSilence() {
+        let audio = [Float](repeating: 0.1, count: 10_000)
+        #expect(CosyVoice.promptStart(tokens: 251, frames: 501, samples: audio, rate: 1000) == 176)
+        #expect(CosyVoice.promptStart(tokens: 75, frames: 150, samples: audio, rate: 1000) == 0)
+        #expect(CosyVoice.promptStart(tokens: 191, frames: 300, samples: audio, rate: 1000) == 0)
+        let quiet = audio + [Float](repeating: 0, count: 3000)
+        #expect(CosyVoice.promptStart(tokens: 325, frames: 650, samples: quiet, rate: 1000) == 0)
+    }
+
+    @Test func sentencePlaybackKeepsShortFragmentsAndNumbers() {
+        let first = "Hello. Our revenue increased by 12.5 percent."
+        let second = "Please review the report by Friday."
+        #expect(CosyVoice.sentences(first + " " + second) == [first, second])
+        #expect(CosyVoice.sentences("Yes. Thank you.") == ["Yes. Thank you."])
+        #expect(CosyVoice.sentences(second) == [second])
+    }
+
+    @Test func cloneReserveIsBoundedAndAccountsForPlaybackSpeed() {
+        #expect(Playback.cloneReserve(chunkTime: .milliseconds(500), speed: 1) == .milliseconds(220))
+        #expect(Playback.cloneReserve(chunkTime: .seconds(3), speed: 1) == .seconds(2))
+        #expect(Playback.cloneReserve(chunkTime: .milliseconds(750), speed: 1.5) > .milliseconds(220))
+    }
+
+    #if COSY_STREAM
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["RELAY_COSY_KOREAN_WAV"] != nil))
+    func incrementalEnglishClone() async throws {
+        let env = ProcessInfo.processInfo.environment
+        let root = try #require(env["RELAY_COSY_ROOT"])
+        let wav = try #require(env["RELAY_COSY_KOREAN_WAV"])
+        let pack = CosyPack(root: URL(filePath: root).appending(path: "CosyVoice3-MLX-v2"))
+        let voice = try CosyVoice(pack: pack, id: CosyVoice.personal, phonon: nil,
+                                  recording: URL(filePath: wav), source: .korean, target: .english)
+        defer { voice.stop() }
+        var samples = [Float]()
+        var sizes = [Int]()
+        for try await block in voice.synthesize("Please send the report by Wednesday afternoon.") {
+            #expect(block.rate == 24_000)
+            #expect(block.cloneChunkTime != nil)
+            sizes.append(block.samples.count)
+            samples += block.samples
+        }
+        #expect(samples.allSatisfy { $0.isFinite })
+        #expect(samples.contains { abs($0) > 0.01 })
+        // The first 17 tokens end partway through an 80 ms block, before the final tail.
+        #expect(sizes.count > 11)
+        #expect(sizes.dropLast().contains { $0 < 1920 })
+    }
+    #endif
+
     @Test func missingPackDoesNotDownloadOrFallBack() throws {
         let root = URL(filePath: "/tmp").appending(path: UUID().uuidString)
         let model = SessionModel(defaults: MemoryDefaults(), library: ModelLibrary(root: root))
