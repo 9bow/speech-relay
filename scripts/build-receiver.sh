@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 app="dist/Speech Relay Receiver.app"
-swift build -c release --product Receiver -Xswiftc -warnings-as-errors "$@"
+swift build --disable-keychain --disable-netrc -c release --product Receiver -Xswiftc -warnings-as-errors "$@"
 bin="$(swift build -c release "$@" --show-bin-path)"
 mkdir -p "$app/Contents/MacOS"
 cp "$bin/Receiver" "$app/Contents/MacOS/"

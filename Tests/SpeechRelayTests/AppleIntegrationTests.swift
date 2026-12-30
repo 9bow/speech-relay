@@ -8,11 +8,20 @@ struct AppleIntegrationTests {
     @Test(.timeLimit(.minutes(1)), arguments: [Language.korean, .english])
     func translatedSpeechRoundTrip(source: Language) async throws {
         let target: Language = source == .korean ? .english : .korean
+        try await roundTrip(source: source, target: target, voice: AppleVoice(target))
+    }
+
+    @Test(.timeLimit(.minutes(1)), .enabled(if: ProcessInfo.processInfo.environment["RELAY_PHONON_PACK"] != nil))
+    func koreanToPhononRoundTrip() async throws {
+        let pack = try #require(PhononPackTests.pack)
+        try await roundTrip(source: .korean, target: .english, voice: PhononVoice(pack: pack, speaker: .zoey))
+    }
+
+    private func roundTrip(source: Language, target: Language, voice: any OutputVoice) async throws {
         let input = try await Example.make(source)
         let output = RecordedOutput()
-        let voice = try AppleVoice(target)
         let recording = try SessionRecording(parent: URL(filePath: "/tmp"), source: source, target: target,
-                                             voice: (voice.voice.name, voice.voice.identifier), example: true)
+                                             voice: voice.identity, example: true)
         defer { try? FileManager.default.removeItem(at: recording.folder) }
         let recognizer = try await AppleRecognizer(language: source)
         recognizer.recording = recording
@@ -54,7 +63,7 @@ struct AppleIntegrationTests {
     }
 
     private func checkRecording(_ recording: SessionRecording, input: [Int16], output: RecordedOutput,
-                                voice: AppleVoice, synthesized: Int) async throws -> [Float] {
+                                voice: any OutputVoice, synthesized: Int) async throws -> [Float] {
         let page = try await recording.finish().value
         #expect(page != nil)
         let data = input + [Int16](repeating: 0, count: inputRate)
@@ -63,7 +72,9 @@ struct AppleIntegrationTests {
             let entry = try loadRecord(number, in: recording.folder)
             #expect(entry.complete)
             #expect(entry.example)
-            #expect(entry.voiceID == voice.voice.identifier)
+            #expect(entry.voiceID == voice.identity.id)
+            #expect(entry.voice == voice.identity.name)
+            #expect(entry.outputSampleRate == output.rate)
             let sourceFile = try #require(entry.inputFile)
             let targetFile = try #require(entry.outputFile)
             let waveform = try samples(sourceFile, in: recording.folder)

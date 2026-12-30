@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-swift build -c release --product SpeechRelay "$@"
+swift build --disable-keychain --disable-netrc -c release --product SpeechRelay "$@"
 bin="$(swift build -c release "$@" --show-bin-path)"
 app="dist/Speech Relay.app"
 contents="$app/Contents"
@@ -10,6 +10,8 @@ mkdir -p "$contents/MacOS" "$contents/Resources"
 cp "$bin/SpeechRelay" "$contents/MacOS/"
 cp Resources/Info.plist "$contents/"
 cp Resources/BrowserCheck.html "$contents/Resources/"
+cp Resources/ThirdPartyNotices.txt "$contents/Resources/"
+scripts/prepare-phonon.sh "$contents/Resources/Phonon"
 plutil -lint "$contents/Info.plist"
 
 icons=".build/AppIcon.iconset"

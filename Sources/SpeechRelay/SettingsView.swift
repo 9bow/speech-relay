@@ -6,11 +6,12 @@ struct SettingsView: View {
     private let voices: [AVSpeechSynthesisVoice]
     @Environment(\.dismiss) private var dismiss
     @State private var selected: String
+    @State private var otherEngineVoice: String?
     @State private var recording: Bool
     @State private var folder: URL?
     @State private var preview: Task<Void, Never>?
     @State private var player: Playback?
-    @State private var voice: AppleVoice?
+    @State private var voice: (any OutputVoice)?
     @State private var error: String?
 
     init(model: SessionModel) {
@@ -21,8 +22,12 @@ struct SettingsView: View {
         _folder = State(initialValue: model.recordingFolder)
     }
 
+    private var usesPhonon: Bool {
+        model.supportsPhonon && PhononSpeaker.allCases.contains { $0.id == selected }
+    }
+
     private var unavailable: Bool {
-        !selected.isEmpty && !voices.contains { $0.identifier == selected }
+        !usesPhonon && !selected.isEmpty && !voices.contains { $0.identifier == selected }
     }
 
     var body: some View {
@@ -30,12 +35,32 @@ struct SettingsView: View {
             Text("설정").font(.title2.bold())
             VStack(alignment: .leading, spacing: 10) {
                 Label("\(model.target.name) 목소리", systemImage: "waveform").font(.headline)
+                if model.supportsPhonon {
+                    Picker("음성 엔진", selection: Binding(
+                        get: { usesPhonon },
+                        set: { usePhonon in
+                            guard usePhonon != usesPhonon else { return }
+                            let previous = selected
+                            selected = otherEngineVoice ?? (usePhonon ? PhononSpeaker.zoey.id : "")
+                            otherEngineVoice = previous
+                        }
+                    )) {
+                        Text("Phonon 31M").tag(true)
+                        Text("Apple").tag(false)
+                    }.pickerStyle(.segmented)
+                }
                 HStack {
                     Picker("목소리", selection: $selected) {
-                        Text("시스템 기본 음성").tag("")
-                        if unavailable { Text("사용할 수 없는 음성").tag(selected) }
-                        ForEach(voices, id: \.identifier) { item in
-                            Text(AppleVoice.label(item)).tag(item.identifier)
+                        if usesPhonon {
+                            ForEach(PhononSpeaker.allCases, id: \.id) { item in
+                                Text(item.label).tag(item.id)
+                            }
+                        } else {
+                            Text("시스템 기본 음성").tag("")
+                            if unavailable { Text("사용할 수 없는 음성").tag(selected) }
+                            ForEach(voices, id: \.identifier) { item in
+                                Text(AppleVoice.label(item)).tag(item.identifier)
+                            }
                         }
                     }
                     .labelsHidden()
@@ -107,7 +132,7 @@ struct SettingsView: View {
             defer { if !Task.isCancelled { stopPreview() } }
             do {
                 guard let device = AudioDevices.scan().preview else { throw RelayError.deviceChanged }
-                let selectedVoice = try AppleVoice(model.target, identifier: selected)
+                let selectedVoice = try model.outputVoice(identifier: selected)
                 voice = selectedVoice
                 for try await block in selectedVoice.synthesize(model.target.example) {
                     try Task.checkCancellation()

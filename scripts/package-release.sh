@@ -39,6 +39,11 @@ package_bundle() {
 }
 
 test -n "$(plutil -extract NSSpeechRecognitionUsageDescription raw 'Speech Relay.app/Contents/Info.plist')"
+resources='Speech Relay.app/Contents/Resources'
+phonon=()
+while read -r hash file; do
+    phonon+=("$resources/Phonon/$file")
+done < ../scripts/phonon.sha256
 package_bundle 'Speech Relay.app' SpeechRelay 'Speech Relay.app/Contents/Resources/AppIcon.icns' \
-    'Speech Relay.app/Contents/Resources/BrowserCheck.html'
+    "$resources/BrowserCheck.html" "$resources/ThirdPartyNotices.txt" "${phonon[@]}"
 package_bundle 'Speech Relay Receiver.app' SpeechRelay-Receiver

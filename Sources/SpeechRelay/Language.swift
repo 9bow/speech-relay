@@ -41,5 +41,6 @@ struct RelayError: LocalizedError, Equatable {
     static let noSpeech = RelayError("인식된 문장이 없습니다. 입력 언어와 음성을 확인해 주세요.")
     static let audioFormat = RelayError("지원하지 않는 오디오 형식입니다.")
     static let noVoice = RelayError("시스템 설정에서 해당 언어의 음성을 설치해 주세요.")
+    static let phonon = RelayError("Phonon 음성을 만들 수 없습니다. 앱을 다시 설치하거나 설정에서 Apple 음성을 선택해 주세요.")
     static let translationPack = RelayError("선택한 언어의 번역 팩이 필요합니다.")
 }

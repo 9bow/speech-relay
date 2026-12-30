@@ -145,14 +145,15 @@ struct VirtualMicrophoneTests {
                    ProcessInfo.processInfo.environment["RELAY_INTEGRATION"] == "1"))
     func translatedExampleKeepsThePublicMicUntilShutdown() async throws {
         // Exercise real playback without needing a separate authorized client on every test Mac.
-        let model = SessionModel(defaults: MemoryDefaults(), readerIsRunning: { _ in true })
+        let model = SessionModel(defaults: MemoryDefaults(), phononPack: PhononPackTests.pack,
+                                 readerIsRunning: { _ in true })
         let root = URL(filePath: "/tmp").appending(path: UUID().uuidString, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
         defer {
             model.shutdown()
             try? FileManager.default.removeItem(at: root)
         }
-        model.applySettings(voiceID: "", recordingFolder: root)
+        model.applySettings(voiceID: model.voiceID, recordingFolder: root)
         model.enableMicrophone()
         let mic = try #require(model.virtualMic)
         try #require(!mic.isInUse, "Close other microphone listeners before testing")
@@ -164,6 +165,10 @@ struct VirtualMicrophoneTests {
         let page = try #require(model.lastReview)
         let entry = try loadRecord(1, in: page.deletingLastPathComponent())
         #expect(entry.example && entry.complete)
+        if PhononPackTests.pack != nil {
+            #expect(entry.voiceID == PhononSpeaker.zoey.id)
+            #expect(entry.outputSampleRate == 24_000)
+        }
         #expect(entry.outputFile != nil)
         #expect(entry.confirmationToQueueMS != nil)
         #expect(model.lines.contains { $0.translation?.lowercased().contains("meeting") == true })

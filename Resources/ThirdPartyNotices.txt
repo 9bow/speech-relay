@@ -1,0 +1,12 @@
+Speech Relay uses FluidAudio v0.18.8 by Fluid Inference for speech synthesis.
+https://github.com/FluidInference/FluidAudio/tree/v0.18.8
+
+The Phonon directory contains Gradium's phonon-31m-en model, tokenizer and
+three preset voices, converted to Core ML by Fluid Inference. Speech Relay
+ships only the files required for these presets and uses the fp32 Mimi
+decoder. Phonon builds on Pocket TTS and Mimi by Kyutai.
+https://huggingface.co/gradium/phonon-31m-en
+https://huggingface.co/FluidInference/pocket-tts-coreml/tree/c2e998e269e4d4b51f74061faddb8450cd8f9a9a/phonon/phonon-31m-en
+
+FluidAudio and the above Phonon assets are distributed under the Apache
+License, Version 2.0. The full text is in Phonon/LICENSE.

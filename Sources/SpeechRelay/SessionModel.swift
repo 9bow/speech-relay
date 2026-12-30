@@ -31,13 +31,24 @@ final class SessionModel {
     private(set) var lastReview: URL?
     private let defaults: UserDefaults
     private let readerIsRunning: (VirtualMicrophone) -> Bool
+    private let phononPack: URL?
     private(set) var voices: [String: String]
 
-    var voiceID: String { voices[target.rawValue] ?? "" }
+    var supportsPhonon: Bool { target == .english && phononPack != nil }
+    var voiceID: String { voices[target.rawValue] ?? (supportsPhonon ? PhononSpeaker.zoey.id : "") }
+
+    func outputVoice(identifier: String) throws -> any OutputVoice {
+        if let speaker = PhononSpeaker.allCases.first(where: { $0.id == identifier }) {
+            guard target == .english, let phononPack else { throw RelayError.phonon }
+            return PhononVoice(pack: phononPack, speaker: speaker)
+        }
+        return try AppleVoice(target, identifier: identifier)
+    }
 
     func applySettings(voiceID: String, recordingFolder: URL?) {
         guard !active else { return }
-        voices[target.rawValue] = voiceID.isEmpty ? nil : voiceID
+        // An empty ID explicitly selects the system default even when Phonon is available.
+        voices[target.rawValue] = voiceID
         defaults.set(voices, forKey: "voices")
         self.recordingFolder = recordingFolder
         message = nil
@@ -50,8 +61,11 @@ final class SessionModel {
     private var task: Task<Void, Never>?
     private var activeRoute: (input: AudioDevice?, output: AudioDevice)?
 
-    init(defaults: UserDefaults = .standard, readerIsRunning: @escaping (VirtualMicrophone) -> Bool = { $0.isInUse }) {
+    init(defaults: UserDefaults = .standard,
+         phononPack: URL? = Bundle.main.url(forResource: "Phonon", withExtension: nil),
+         readerIsRunning: @escaping (VirtualMicrophone) -> Bool = { $0.isInUse }) {
         self.defaults = defaults
+        self.phononPack = phononPack
         self.readerIsRunning = readerIsRunning
         voices = defaults.dictionary(forKey: "voices") as? [String: String] ?? [:]
         refresh()
@@ -212,7 +226,7 @@ final class SessionModel {
                 try Task.checkCancellation()
                 let recognizer = try await AppleRecognizer(language: source)
                 try Task.checkCancellation()
-                let voice = try AppleVoice(target, identifier: voiceID)
+                let voice = try outputVoice(identifier: voiceID)
                 let rate = try await voice.warmUp(target.example)
 
                 let input: AudioInput
@@ -246,7 +260,7 @@ final class SessionModel {
                 if let recordingFolder {
                     recording = try SessionRecording(
                         parent: recordingFolder, source: source, target: target,
-                        voice: (AppleVoice.label(voice.voice), voice.voice.identifier), example: example
+                        voice: voice.identity, example: example
                     )
                     recognizer.recording = recording
                 }

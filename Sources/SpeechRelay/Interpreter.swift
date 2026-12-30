@@ -40,6 +40,24 @@ struct VoiceBlock: Sendable {
     func stop()
 }
 
+protocol OutputVoice: Synthesizing {
+    var identity: (name: String, id: String) { get }
+}
+
+extension OutputVoice {
+    // Load the target voice before capture without sending warm-up audio to the player.
+    func warmUp(_ example: String) async throws -> Double {
+        var rate: Double?
+        for try await block in synthesize(example) {
+            try Task.checkCancellation()
+            rate = block.rate
+        }
+        try Task.checkCancellation()
+        guard let rate else { throw RelayError.noVoice }
+        return rate
+    }
+}
+
 typealias Played = @MainActor @Sendable () -> Void
 
 @MainActor protocol AudioOutput {

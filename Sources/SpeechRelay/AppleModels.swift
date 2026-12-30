@@ -35,7 +35,7 @@ final class AppleTranslator: Translating {
 }
 
 @MainActor
-final class AppleVoice: Synthesizing {
+final class AppleVoice: OutputVoice {
     private let synthesizer = AVSpeechSynthesizer()
     let voice: AVSpeechSynthesisVoice
 
@@ -65,17 +65,7 @@ final class AppleVoice: Synthesizing {
         }
     }
 
-    // Load the target voice before capture without sending warm-up audio to the player.
-    func warmUp(_ example: String) async throws -> Double {
-        var rate: Double?
-        for try await block in synthesize(example) {
-            try Task.checkCancellation()
-            rate = block.rate
-        }
-        try Task.checkCancellation()
-        guard let rate else { throw RelayError.noVoice }
-        return rate
-    }
+    var identity: (name: String, id: String) { (Self.label(voice), voice.identifier) }
 
     func synthesize(_ text: String) -> AsyncThrowingStream<VoiceBlock, Error> {
         let utterance = AVSpeechUtterance(string: text)
