@@ -8,6 +8,8 @@ Download the main ZIP and matching SHA-256 file from [Releases](https://github.c
 
 Open **설정 > 사용 방법** or **회의 연결 방법 > 그림으로 보기** for the illustrated Korean guide. It works offline and also ships as `Guide/index.html` in the test kit. [Read the illustrated steps on GitHub](docs/guide/README.md).
 
+To compare models without installing the app, download the [v0.4.0 audio examples](https://github.com/9bow/speech-relay/releases/download/v0.4.0/SpeechRelay-Model-Examples-v0.4.0.zip) and [SHA-256 file](https://github.com/9bow/speech-relay/releases/download/v0.4.0/SpeechRelay-Model-Examples-v0.4.0.zip.sha256). Extract the whole ZIP and open `Models-v0.4.0/index.html` in a browser.
+
 Build from source with Xcode 26.4 or newer, the macOS SDK and the Metal toolchain (`xcodebuild -downloadComponent MetalToolchain` if missing). The first build needs network access for the pinned Swift packages and the Phonon model files. The build compiles MLX shaders, verifies each [Phonon checksum](scripts/phonon.sha256) and bundles the files in the signed app. No API key, model account or Python installation is needed.
 
 ```sh
@@ -28,6 +30,8 @@ macOS may need to download language assets on first use. Use **번역 팩 설치
 ## Choose recognition and translation models
 
 Select the language pair in the main window. Open **설정 > 모델** while idle, pick each stage independently and press **저장**. The app remembers recognition and keywords by input language, translation by direction and voice by output language. Try **예문 미리 듣기** before a meeting.
+
+To repeat the first three audio examples on your Mac, select Korean to English. Match the models shown for each example, choose **Phonon 31M > Zoey (미국)** in **목소리**, save and click **예문 미리 듣기**. Compare the translation and the time from transcript confirmation to the first queued audio buffer.
 
 <img src="docs/guide/models.png" alt="Separate Qwen3 speech and translation selectors with installed model controls" width="520">
 
