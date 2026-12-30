@@ -7,6 +7,8 @@ struct SegmentRecord: Codable, Sendable {
     let example: Bool
     let voice: String
     let voiceID: String
+    var recognitionModel: String?
+    var translationModel: String?
     let startFrame: Int64
     let endFrame: Int64
     let inputSampleRate: Int
@@ -29,15 +31,24 @@ final class SessionRecording {
     private let target: Language
     private let example: Bool
     private let voice: (name: String, id: String)
+    private let recognitionModel: RecognitionModel
+    private let translationModel: TranslationModel
+    private let saveAudio: Bool
+    private let saveText: Bool
     private var clips: [ReviewClip] = []
     private var input = [Int16]()
     private var base: Int64 = 0
 
-    init(parent: URL, source: Language, target: Language, voice: (name: String, id: String), example: Bool) throws {
+    init(parent: URL, source: Language, target: Language, voice: (name: String, id: String), example: Bool,
+         models: ModelSettings = .init(), saveAudio: Bool = true, saveText: Bool = false) throws {
         self.source = source
         self.target = target
         self.voice = voice
         self.example = example
+        recognitionModel = models.recognition
+        translationModel = models.translation
+        self.saveAudio = saveAudio
+        self.saveText = saveText
         let date = Date().ISO8601Format().replacingOccurrences(of: ":", with: "-")
         folder = parent.appending(path: "Speech Relay \(date) \(UUID().uuidString.prefix(6))", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
@@ -45,6 +56,7 @@ final class SessionRecording {
     }
 
     func appendInput(_ samples: [Int16]) {
+        guard saveAudio else { return }
         input += samples
         // Bound the unconfirmed window during prolonged silence.
         if input.count > inputRate * 120 { discard(inputRate * 30) }
@@ -60,12 +72,14 @@ final class SessionRecording {
         let end = min(input.count, max(start, Int(transcript.endFrame - base)))
         let record = SegmentRecord(
             number: clips.count + 1, source: source.rawValue, target: target.rawValue, example: example,
-            voice: voice.name, voiceID: voice.id, startFrame: base + Int64(start),
-            endFrame: base + Int64(end), inputSampleRate: inputRate, outputSampleRate: 0,
+            voice: voice.name, voiceID: voice.id, recognitionModel: recognitionModel.rawValue,
+            translationModel: translationModel.rawValue,
+            startFrame: saveAudio ? base + Int64(start) : transcript.startFrame,
+            endFrame: saveAudio ? base + Int64(end) : transcript.endFrame, inputSampleRate: inputRate, outputSampleRate: 0,
             original: transcript.text.trimmingCharacters(in: .whitespacesAndNewlines),
             transcriptFinal: transcript.isFinal
         )
-        let clip = ReviewClip(folder: folder, record: record, original: Array(input[start..<end]))
+        let clip = ReviewClip(folder: folder, record: record, original: Array(input[start..<end]), saveAudio: saveAudio)
         clips.append(clip)
         discard(end)
         return clip
@@ -77,20 +91,40 @@ final class SessionRecording {
             _ = begin(Transcript(text: draft, startFrame: base, endFrame: base + Int64(input.count), isFinal: false))
         }
         input = []
-        let writes = clips.map { $0.save() }
+        let writes = saveAudio ? clips.map { $0.save() } : []
+        let lines = saveText ? clips.map(\.record).filter(\.transcriptFinal) : []
         return Task.detached(priority: .utility) { [folder] in
-            guard !writes.isEmpty else { return nil }
+            var transcript: URL?
+            if !lines.isEmpty {
+                let original = folder.appending(path: "transcript.txt")
+                let translation = folder.appending(path: "translation.txt")
+                try Self.text(lines, translated: false).write(to: original, atomically: true, encoding: .utf8)
+                try Self.text(lines, translated: true).write(to: translation, atomically: true, encoding: .utf8)
+                transcript = original
+            }
+            guard !writes.isEmpty else { return transcript }
             var records = [SegmentRecord]()
             for write in writes { records.append(try await write.value) }
-            return try await ReviewPage.write(records, in: folder)
+            return try await ReviewPage.write(records, in: folder, includesText: transcript != nil)
         }
+    }
+
+    private nonisolated static func text(_ lines: [SegmentRecord], translated: Bool) -> String {
+        lines.map { line in
+            let seconds = max(0, line.startFrame) / Int64(line.inputSampleRate)
+            let time = String(format: "%02lld:%02lld:%02lld", seconds / 3600, seconds / 60 % 60, seconds % 60)
+            let content = translated ? (line.translation ?? "[번역 미완료]") : line.original
+            let row = content.split(whereSeparator: \.isNewline).joined(separator: " ")
+            return "\(line.stem) [\(time)] \(row)"
+        }.joined(separator: "\n") + "\n"
     }
 }
 
 @MainActor
 final class ReviewClip {
     private let folder: URL
-    private var record: SegmentRecord
+    fileprivate private(set) var record: SegmentRecord
+    private let saveAudio: Bool
     private var original: [Int16]
     private var scheduled = 0
     private var played: [Int: [Float]] = [:]
@@ -106,13 +140,15 @@ final class ReviewClip {
         set { record.confirmationToQueueMS = newValue }
     }
 
-    init(folder: URL, record: SegmentRecord, original: [Int16]) {
+    init(folder: URL, record: SegmentRecord, original: [Int16], saveAudio: Bool) {
         self.folder = folder
         self.record = record
         self.original = original
+        self.saveAudio = saveAudio
     }
 
     func receipt(for block: VoiceBlock) -> Played {
+        guard saveAudio else { return {} }
         let position = scheduled
         scheduled += 1
         record.outputSampleRate = block.rate
@@ -124,6 +160,7 @@ final class ReviewClip {
     }
 
     func synthesisEnded() {
+        guard saveAudio else { return }
         synthesisComplete = true
         saveIfComplete()
     }

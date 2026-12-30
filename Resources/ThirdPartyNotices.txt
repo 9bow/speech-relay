@@ -10,3 +10,9 @@ https://huggingface.co/FluidInference/pocket-tts-coreml/tree/c2e998e269e4d4b51f7
 
 FluidAudio and the above Phonon assets are distributed under the Apache
 License, Version 2.0. The full text is in Phonon/LICENSE.
+
+Speech Relay uses the OSTCore, OSTDownloader and OSTMLX libraries from
+9bow/OST v0.3.9. The bundled catalog supports optional Qwen3 downloads.
+Speech Relay does not ship downloaded MLX weights or use speaker diarization.
+The following OST license and upstream notices cover those libraries.
+https://github.com/9bow/OST/tree/v0.3.9

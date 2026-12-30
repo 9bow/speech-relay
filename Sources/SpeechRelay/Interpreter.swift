@@ -31,6 +31,10 @@ struct VoiceBlock: Sendable {
     func recognize(_ input: AudioInput, report: @escaping @MainActor (Transcript) -> Void) async throws
 }
 
+@MainActor protocol RecordingRecognizer: Recognizing, AnyObject {
+    var recording: SessionRecording? { get set }
+}
+
 @MainActor protocol Translating {
     func translate(_ text: String) async throws -> String
 }

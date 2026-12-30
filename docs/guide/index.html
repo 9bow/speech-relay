@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file: data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23006855'/%3E%3Cpath d='M6 14v4m5-8v12m5-16v20m5-14v8m5-6v4' stroke='white' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E">
+<title>Speech Relay 사용 방법</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --ink: #172c30; --muted: #476066; --line: #d4e3df;
+  --paper: #f8fbfa; --panel: #e4f3ee; --accent: #006855;
+  font: 16px/1.72 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --ink: #eef8f4; --muted: #b4c8c3; --line: #344b48; --paper: #13201f; --panel: #1f3733; --accent: #83e2c8; }
+}
+* { box-sizing: border-box; }
+body { max-width: 1192px; padding: 0 clamp(18px, 5vw, 64px); margin: auto;
+       color: var(--ink); background: var(--paper); word-break: keep-all; overflow-wrap: anywhere; }
+header, nav, footer, .brand { display: flex; align-items: center; flex-wrap: wrap; }
+header, footer { justify-content: space-between; gap: 12px; padding: 26px 0; }
+.brand { gap: 9px; font-weight: 750; font-size: 22px; letter-spacing: -.6px; }
+nav { gap: 6px 24px; font-weight: 550; }
+a { color: var(--accent); text-underline-offset: 4px; }
+nav a, figure a { text-decoration: none; }
+a:hover { text-decoration: underline; }
+a:focus-visible, summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; }
+section { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 5fr); gap: clamp(24px, 5vw, 72px);
+          align-items: center; border-top: 1px solid var(--line); padding: clamp(32px, 6vw, 76px) 0; }
+h1, h2 { font-size: clamp(25px, 3.4vw, 35px); letter-spacing: -1.2px; line-height: 1.28; margin: 8px 0 20px; }
+h1 { font-size: clamp(32px, 4.6vw, 52px); letter-spacing: -2px; }
+p { margin: 0 0 12px; }
+p:last-child { margin: 0; }
+.step { font-size: 14px; font-weight: 750; color: var(--accent); letter-spacing: .4px; }
+ol { padding-left: 1.25em; margin: 0; }
+li { margin: 10px 0; padding-left: 4px; }
+li::marker { color: var(--accent); font-weight: bold; }
+figure { margin: 0; }
+img { display: block; width: 100%; height: auto; border-radius: 15px; border: 1px solid var(--line);
+      box-shadow: 0 12px 34px #052e2610; }
+figcaption, footer, .note { color: var(--muted); font-size: 14px; }
+figcaption { margin-top: 12px; text-align: center; }
+code { font-size: .93em; }
+.note { padding: 14px 16px; background: var(--panel); border-radius: 10px; margin-top: 18px; }
+details { border-top: 1px solid var(--line); padding: 12px 0; }
+summary { color: var(--accent); cursor: pointer; font-weight: 650; }
+details p { margin-top: 10px; }
+footer { border-top: 1px solid var(--line); }
+@media (max-width: 830px) {
+  body { max-width: 660px; }
+  section { grid-template-columns: 1fr; }
+  nav { gap: 4px 16px; font-size: 15px; }
+  header { padding: 16px 0; }
+}
+@media print {
+  section { break-inside: avoid; padding: 24px 0; }
+  nav, footer { display: none; }
+}
+</style>
+</head>
+<body>
+<header id="top">
+<div class="brand">
+<svg aria-hidden="true" viewBox="0 0 824 824" width="36" height="36">
+  <defs><linearGradient id="field" x1="0" y1="0" x2=".85" y2="1">
+    <stop stop-color="#10b693"/><stop offset="1" stop-color="#004556"/>
+  </linearGradient></defs>
+  <rect width="824" height="824" rx="196" fill="url(#field)"/>
+  <g fill="none" stroke-width="47" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M148 368v88m88-182v276m88-364v452m88-336v220m88-293v366" stroke="white"/>
+    <path d="M595 304l92 108-92 108" stroke="#99ffe4"/>
+  </g>
+</svg>
+Speech Relay
+</div>
+<nav aria-label="사용 방법">
+  <a href="#models">모델</a><a href="#downloads">다운로드</a><a href="#keywords">키워드</a>
+  <a href="#voice">목소리</a><a href="#meeting">회의 연결</a><a href="#logs">기록과 로그</a>
+</nav>
+</header>
+<main>
+<section id="start">
+<div>
+  <div class="step">처음 사용하는 분께</div>
+  <h1>한국어로 말하고<br>영어로 전달하기</h1>
+  <p>Speech Relay는 말소리를 받아쓰고 번역한 뒤, 선택한 목소리로 회의 앱에 보냅니다. 받아쓰기와 번역, 음성 합성은 이 Mac에서 처리합니다.</p>
+  <ol>
+    <li><strong>내가 말할 언어</strong>를 한국어로, <strong>상대방이 들을 언어</strong>를 영어로 선택하세요.</li>
+    <li>회의용 마이크를 끈 채로 <strong>예문 미리 듣기</strong>를 누르세요. 스피커나 이어폰으로 영어 문장이 들리면 준비가 됐습니다.</li>
+    <li>실제 마이크가 있다면 <strong>내 목소리 테스트</strong>에서 한 문장을 말하고 잠시 쉬어 보세요.</li>
+  </ol>
+  <p class="note">예문은 실제 마이크 없이 시험할 수 있습니다. 회의 앱까지 소리가 전달되는지는 <a href="#meeting">회의 연결</a> 단계에서 확인하세요.</p>
+</div>
+<figure>
+  <a href="example.png"><img src="example.png" width="1496" height="1208" alt="한국어 예문과 영어 번역이 나란히 표시된 Speech Relay 기본 화면"></a>
+  <figcaption>한국어 예문을 번역한 화면입니다. 그림을 누르면 크게 볼 수 있습니다.</figcaption>
+</figure>
+</section>
+
+<section id="models">
+<div>
+  <div class="step">01 / 설정 &gt; 모델</div>
+  <h2>받아쓰기와 번역을 따로 선택하세요</h2>
+  <p>처음에는 <strong>Apple Speech</strong>와 <strong>Apple 번역 - 저지연</strong>을 권합니다. 필요한 언어 팩은 회의 전에 받아 두세요.</p>
+  <p>이름이나 전문 용어를 자주 쓴다면 받아쓰기를 <strong>Apple Dictation</strong>이나 <strong>Qwen3 ASR</strong>로 바꿔 보세요. 번역은 계속 Apple을 써도 됩니다.</p>
+  <p>macOS 26.4 이상에서는 <strong>고품질 우선</strong>을 선택할 수 있습니다. Apple Intelligence를 사용할 수 없으면 저지연 번역이 적용될 수 있습니다.</p>
+  <p class="note"><strong>저장</strong>을 누르면 다음 테스트나 통역부터 적용됩니다. 받아쓰기는 입력 언어별로, 번역은 언어 방향별로 기억합니다.</p>
+</div>
+<figure>
+  <a href="model-apple.png"><img src="model-apple.png" width="1176" height="972" alt="모델 탭에서 Apple Speech와 Apple 번역 저지연을 선택한 상태"></a>
+  <figcaption>회의 중에는 통역을 중지한 뒤 설정을 바꿀 수 있습니다.</figcaption>
+</figure>
+</section>
+
+<section id="downloads">
+<div>
+  <div class="step">02 / 설정 &gt; 모델</div>
+  <h2>필요한 모델만 받으세요</h2>
+  <p>Apple Silicon에서 MLX로 실행하는 Qwen3는 한국어, 영어, 일본어, 중국어 간체를 지원합니다. 번역은 입력과 출력이 모두 이 목록에 있어야 합니다.</p>
+  <ol>
+    <li>받아쓰기는 <strong>0.6B 4-bit</strong> 또는 <strong>6-bit</strong>, 번역은 <strong>0.6B</strong> 또는 <strong>1.7B</strong>를 선택하세요.</li>
+    <li>크기를 확인하고 <strong>다운로드</strong>를 누르세요. 라이선스에 동의하면 Hugging Face에서 모델을 받습니다. 중단한 경우 다시 눌러 이어받을 수 있습니다.</li>
+    <li>파일 검증이 끝나고 <strong>사용 가능</strong>으로 바뀌면 저장하세요. 실험용 Qwen3 번역은 숫자, 이름, 문장의 의미를 미리 비교해 보세요.</li>
+  </ol>
+  <p class="note">설치와 삭제는 즉시 적용됩니다. 사용하던 모델을 삭제했다면 다른 모델을 선택하고 설정을 저장하세요.</p>
+</div>
+<div>
+  <figure>
+  <a href="downloads.png"><img src="downloads.png" width="1176" height="972" alt="받기 전 모델별 용량과 다운로드 버튼"></a>
+  <figcaption>설치하기 전에는 각 모델에 필요한 용량이 표시됩니다.</figcaption>
+</figure>
+  <details><summary>설치가 끝난 화면 보기</summary>
+    <figure>
+  <a href="models.png"><img src="models.png" width="1176" height="972" alt="설치한 MLX 모델 두 개의 사용 가능 상태와 폴더 열기 및 삭제 버튼"></a>
+  <figcaption>폴더 열기로 파일 위치를 확인하거나 선택한 모델만 삭제할 수 있습니다.</figcaption>
+</figure>
+  </details>
+</div>
+</section>
+
+<section id="keywords">
+<div>
+  <div class="step">03 / 설정 &gt; 키워드</div>
+  <h2>이름과 전문 용어를 알려 주세요</h2>
+  <p><strong>Speech Relay</strong>와 <strong>PyTorch</strong>처럼 자주 쓰는 이름을 한 줄에 하나씩 넣으세요. 입력 언어별로 이 Mac에 보관합니다. 목록을 비우고 저장하면 삭제됩니다.</p>
+  <p>최대 4,000자까지 입력할 수 있습니다. 대소문자와 공백 차이를 정리한 뒤 중복을 제외한 첫 100개를 사용합니다.</p>
+  <p class="note">키워드는 인식할 때 참고하는 힌트입니다. Apple Dictation에서 사용할 수 있고, Qwen3 ASR에서는 문장을 확정할 때만 반영됩니다. Apple Speech는 키워드를 사용하지 않습니다.</p>
+</div>
+<figure>
+  <a href="keywords.png"><img src="keywords.png" width="1176" height="972" alt="키워드 탭에 제품명과 이름을 한 줄에 하나씩 입력한 예시"></a>
+  <figcaption>한 이름에 여러 단어가 들어가면 같은 줄에 적으세요.</figcaption>
+</figure>
+</section>
+
+<section id="voice">
+<div>
+  <div class="step">04 / 설정 &gt; 목소리</div>
+  <h2>상대방에게 들릴 목소리를 고르세요</h2>
+  <p>회의용 마이크를 끄고 Mac 출력을 스피커나 이어폰으로 설정하세요. 목소리를 선택하고 <strong>미리 듣기</strong>를 누르면 이 Mac에서만 예문이 재생됩니다.</p>
+  <p>영어는 <strong>Phonon 31M</strong>의 세 가지 목소리와 Apple 음성을 비교할 수 있습니다. 다른 언어는 Mac에 설치된 Apple 음성을 사용합니다.</p>
+  <p class="note">목소리는 출력 언어별로 저장됩니다. 설정에서 미리 들은 음성은 구간별 녹음에 남지 않습니다.</p>
+</div>
+<figure>
+  <a href="voice.png"><img src="voice.png" width="1176" height="972" alt="영어 목소리의 엔진과 화자를 고르고 미리 듣는 화면"></a>
+  <figcaption>이름을 바꿔 가며 같은 문장을 비교해 보세요.</figcaption>
+</figure>
+</section>
+<section id="meeting">
+<div>
+  <div class="step">05 / Zoom과 Google Meet</div>
+  <h2>회의 앱에 번역 음성 보내기</h2>
+  <ol>
+    <li>Speech Relay의 <strong>마이크 입력</strong>에는 실제 마이크를 선택하세요. <strong>회의용 마이크</strong> 옆의 <strong>켜기</strong>를 누르세요.</li>
+    <li>Zoom의 오디오 설정이나 Meet 입장 전 화면에서 마이크를 <strong>Speech Relay Mic</strong>으로, 스피커를 이어폰으로 선택하세요. 이름 뒤에 (Aggregate) 또는 (Virtual)이 붙을 수 있습니다.</li>
+    <li><strong>다른 앱에서 사용 중</strong>으로 바뀌면 <strong>예문 송출</strong>로 시험하세요. 영어 음성이 나오는 시점의 입력 레벨을 확인하세요. 실제 발화 중에는 아직 조용할 수 있습니다.</li>
+    <li><strong>통역 시작</strong>을 누르고 말하세요. 끝낼 때는 <strong>회의 앱에서 먼저 음소거</strong>한 뒤 중지하고 가상 마이크를 끄세요.</li>
+  </ol>
+  <details>
+    <summary>Chrome이나 Dia에서 아무 소리도 안 들리면</summary>
+    <p>시스템 설정의 사운드에서 기본 입력이 선택돼 있는지 확인하세요. 회의와 수신 앱을 닫고 <strong>회의 연결 방법 &gt; 브라우저 수신 점검</strong>에서 기본 설정으로 예문을 녹음한 뒤 재생해 보세요.</p>
+    <p>기본 입력이 없다면 <strong>회의 연결 방법 &gt; 전용 마이크 설치 파일 열기</strong>로 선택 설치할 수 있습니다. 관리자 승인과 Mac 재시동이 필요합니다. 설치 후에도 기본 입력이 비어 있으면 Speech Relay Mic을 선택하고 브라우저를 다시 여세요.</p>
+  </details>
+</div>
+<figure>
+  <a href="meeting.png"><img src="meeting.png" width="1496" height="1208" alt="가상 마이크를 켠 뒤 다른 앱의 연결을 기다리는 화면"></a>
+  <figcaption>실제 마이크가 없는 Mac의 예시입니다. 연결 대기는 아직 가상 마이크를 읽는 앱이 없다는 뜻입니다.</figcaption>
+</figure>
+</section>
+
+<section id="logs">
+<div>
+  <div class="step">06 / 설정 &gt; 기록 및 로그</div>
+  <h2>원문과 번역을 비교하세요</h2>
+  <p>원하는 기록을 켜고 저장 폴더를 선택하세요. 두 옵션은 함께 쓸 수 있으며, 앱을 다시 열면 모두 꺼집니다.</p>
+  <p><strong>받아쓰기와 번역문 저장</strong>은 통역이 끝날 때 <code>transcript.txt</code>와 <code>translation.txt</code>를 만듭니다. 같은 번호와 시작 시각을 비교하세요. 미확정 발화는 제외됩니다.</p>
+  <p><strong>구간별 녹음 저장</strong>은 원음과 앱이 재생한 번역 음성도 저장합니다. <strong>최근 녹음</strong>이나 세션 폴더의 <code>index.html</code>에서 들을 수 있습니다. 상대방의 수신음은 포함되지 않습니다.</p>
+  <p class="note"><strong>로그 저장...</strong>은 최근 200건의 진단 정보를 JSON으로 저장합니다. 모델과 연결 상태, 지연 시간, 오류 코드를 담습니다. 음성, 문장, 키워드, 장치 이름과 경로는 제외합니다.</p>
+</div>
+<figure>
+  <a href="logging.png"><img src="logging.png" width="1176" height="972" alt="텍스트와 구간별 녹음 스위치가 꺼져 있고 로그 저장 버튼이 있는 화면"></a>
+  <figcaption>대화 기록은 원하는 경우에만 켜고, 다른 사람과 공유되지 않는 폴더를 선택하세요.</figcaption>
+</figure>
+</section>
+</main>
+<footer><span>Speech Relay / macOS 26 이상 / Apple Silicon</span><a href="#top">처음으로 돌아가기</a></footer>
+</body>
+</html>

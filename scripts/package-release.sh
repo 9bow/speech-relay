@@ -45,14 +45,23 @@ while read -r hash file; do
     phonon+=("$resources/Phonon/$file")
 done < ../scripts/phonon.sha256
 package_bundle 'Speech Relay.app' SpeechRelay 'Speech Relay.app/Contents/Resources/AppIcon.icns' \
+    "$resources/ModelCatalog.json" "$resources/mlx-swift_Cmlx.bundle/default.metallib" \
+    "$resources/Guide/index.html" "$resources/Guide/"*.png \
     "$resources/BrowserCheck.html" "$resources/ThirdPartyNotices.txt" "$resources/SpeechRelay-Mic.pkg" "${phonon[@]}"
 cmp "$stage/check/$resources/SpeechRelay-Mic.pkg" "SpeechRelay-Mic-$version-macos-arm64.pkg"
+cmp "$stage/check/$resources/mlx-swift_Cmlx.bundle/default.metallib" "$resources/mlx-swift_Cmlx.bundle/default.metallib"
+cmp "$stage/check/$resources/ModelCatalog.json" "$resources/ModelCatalog.json"
+cmp "$stage/check/$resources/Guide/index.html" ../docs/guide/index.html
+for image in ../docs/guide/*.png; do
+    cmp "$stage/check/$resources/Guide/${image##*/}" "$image"
+done
 package_bundle 'Speech Relay Receiver.app' SpeechRelay-Receiver
 
 # The kit includes the exact three individual assets and an isolated web-only directory.
 kit="SpeechRelay-Chrome-Check-v$version"
 mkdir -p "$stage/$kit/web"
 cp ../docs/BrowserCheck.md "$stage/$kit/README.md"
+cp -R "$stage/check/$resources/Guide" "$stage/$kit/"
 cp "$resources/BrowserCheck.html" "$stage/$kit/web/PackagedCheck.html"
 sed '/^<\/html>$/d' "$resources/BrowserCheck.html" > "$stage/$kit/web/BrowserCheck.html"
 cat ../scripts/replay-check.html >> "$stage/$kit/web/BrowserCheck.html"
@@ -61,7 +70,7 @@ for file in "SpeechRelay-$version-macos-arm64.zip" "SpeechRelay-Receiver-$versio
     cp "$file" "$file.sha256" "$stage/$kit/"
 done
 (cd "$stage/$kit" && shasum -a 256 -c ./*.sha256)
-(cd "$stage" && COPYFILE_DISABLE=1 /usr/bin/zip -q -0 "$kit.zip" "$kit/"*.* "$kit/web/"*.html)
+(cd "$stage" && COPYFILE_DISABLE=1 /usr/bin/zip -q -0 "$kit.zip" "$kit/"*.* "$kit/web/"*.html "$kit/Guide/"*)
 unzip -tq "$stage/$kit.zip"
 mv "$stage/$kit.zip" .
 shasum -a 256 "$kit.zip" > "$kit.zip.sha256"

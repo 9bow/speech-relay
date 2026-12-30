@@ -4,13 +4,29 @@ cd "$(dirname "$0")/.."
 
 swift build --disable-keychain --disable-netrc -c release --product SpeechRelay "$@"
 bin="$(swift build -c release "$@" --show-bin-path)"
+buildRoot="$(dirname "$(dirname "$bin")")"
 app="dist/Speech Relay.app"
 contents="$app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources"
 cp "$bin/SpeechRelay" "$contents/MacOS/"
 cp Resources/Info.plist "$contents/"
 cp Resources/BrowserCheck.html "$contents/Resources/"
-cp Resources/ThirdPartyNotices.txt "$contents/Resources/"
+resources="$contents/Resources"
+mkdir -p "$resources/Guide" "$resources/mlx-swift_Cmlx.bundle"
+cp docs/guide/index.html docs/guide/*.png "$resources/Guide/"
+
+# SwiftPM's command line build does not compile the MLX Metal shaders.
+# Keep them in a resource bundle so every file is covered by the app signature.
+metal="$buildRoot/checkouts/mlx-swift/Source/Cmlx/mlx-generated/metal"
+find "$metal" -type f -name '*.metal' -print0 | xargs -0 xcrun -sdk macosx metal \
+    -mmacosx-version-min=26.0 -fmodules-cache-path="$buildRoot/MetalCache" -I "$metal" \
+    -o "$resources/mlx-swift_Cmlx.bundle/default.metallib"
+test -s "$resources/mlx-swift_Cmlx.bundle/default.metallib"
+ost="$bin/OST_OSTCore.bundle"
+# SwiftPM checks this file out read-only. Allow a subsequent build in the same dist folder.
+install -m 0644 "$ost/ModelCatalog.json" "$resources/ModelCatalog.json"
+cat Resources/ThirdPartyNotices.txt "$buildRoot/checkouts/OST/LICENSE" \
+    "$ost/ThirdPartyNotices.txt" "$ost/NVIDIA-Open-Model.txt" > "$resources/ThirdPartyNotices.txt"
 scripts/build-driver.sh
 version="$(plutil -extract CFBundleShortVersionString raw Resources/Info.plist)"
 cp "dist/SpeechRelay-Mic-$version-macos-arm64.pkg" "$contents/Resources/SpeechRelay-Mic.pkg"

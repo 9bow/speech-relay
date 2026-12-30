@@ -4,9 +4,11 @@ A one-way, on-device interpreter for meetings on Apple Silicon Macs running macO
 
 ## Try it
 
-Download the main ZIP and matching SHA-256 file from [Releases](https://github.com/9bow/realtime-speech-translator/releases). Check the archive in its download directory with `shasum -a 256 -c SpeechRelay-0.3.0-macos-arm64.zip.sha256`. Unzip it and open **Speech Relay.app**. The separate receiver is optional.
+Download the main ZIP and matching SHA-256 file from [Releases](https://github.com/9bow/speech-relay/releases). Check the archive in its download directory with `shasum -a 256 -c SpeechRelay-0.4.0-macos-arm64.zip.sha256`. Unzip it and open **Speech Relay.app**. The separate receiver is optional.
 
-Build from source with Xcode 26.4 or newer and the macOS SDK. The first build needs network access for the pinned FluidAudio Swift package and the Phonon model files. The build verifies each [model checksum](scripts/phonon.sha256) and bundles the files in the signed app. No API key, model account or Python installation is needed.
+Open **설정 > 사용 방법** or **회의 연결 방법 > 그림으로 보기** for the illustrated Korean guide. It works offline and also ships as `Guide/index.html` in the test kit. [Read the illustrated steps on GitHub](docs/guide/README.md).
+
+Build from source with Xcode 26.4 or newer, the macOS SDK and the Metal toolchain (`xcodebuild -downloadComponent MetalToolchain` if missing). The first build needs network access for the pinned Swift packages and the Phonon model files. The build compiles MLX shaders, verifies each [Phonon checksum](scripts/phonon.sha256) and bundles the files in the signed app. No API key, model account or Python installation is needed.
 
 ```sh
 ./scripts/build.sh
@@ -23,18 +25,39 @@ If the app is waiting for microphone access and there is no prompt, press **중�
 
 macOS may need to download language assets on first use. Use **번역 팩 설치** if prompted, then start again. The three Phonon voices come with the release. Apple voice availability depends on the voices installed in System Settings. Prepare the pair before joining a call.
 
+## Choose recognition and translation models
+
+Select the language pair in the main window. Open **설정 > 모델** while idle, pick each stage independently and press **저장**. The app remembers recognition and keywords by input language, translation by direction and voice by output language. Try **예문 미리 듣기** before a meeting.
+
+<img src="docs/guide/models.png" alt="Separate Qwen3 speech and translation selectors with installed model controls" width="520">
+
+| Stage | Choices | Use |
+| --- | --- | --- |
+| Speech | Apple Speech (default), [Apple Dictation](https://developer.apple.com/documentation/speech/dictationtranscriber) | Start with Speech for Korean sentence boundaries. Use Dictation for vocabulary hints where available. |
+| Speech | Qwen3 ASR 0.6B 4-bit or 6-bit | Optional MLX models with hints on final recognition. |
+| Translation | Apple low latency (default), Apple high fidelity preferred | [High fidelity](https://developer.apple.com/documentation/translation/translationsession/configuration/init%28source%3Atarget%3Apreferredstrategy%3A%29) requires macOS 26.4+. Apple may fall back to low latency. |
+| Translation | Qwen3 0.6B or 1.7B, both 4-bit | Experimental local translation. Check names, numbers and meaning before relying on it. |
+
+- MLX recognition supports Korean, US English, Japanese and Simplified Chinese. MLX translation needs both languages in that list. Mix Apple and MLX as needed.
+- **다운로드** for an MLX model shows its size, repository and license. After confirmation the app retrieves only the selected revision from Hugging Face. It verifies the file sizes and SHA-256 checksums and rechecks the files before loading. Stop with **중단** and retry to reuse downloaded data. **폴더 열기** reveals the installation under `~/Library/Application Support/Speech Relay/Models`. **삭제...** removes the selected revision. Download and deletion take effect independently of saving the selection. macOS manages Apple assets separately.
+- In **키워드**, enter one name or phrase per line. The first 100 unique terms in 4,000 characters are kept, ignoring case and duplicate whitespace. The list stays in local preferences until cleared and saved. Apple Dictation uses [contextual strings](https://developer.apple.com/documentation/speech/analysiscontext/contextualstrings). Qwen3 uses the list for final recognition. Apple Speech ignores it. Hints do not force a replacement or prescribe a translation.
+
 ## Choose a voice and review recordings
 
 For English output, the app starts with **Phonon 31M** and Zoey (US) when no voice ID is saved. Easton (US) and Maeve (UK) are also available offline. An existing Apple voice ID takes precedence. Earlier versions stored no ID for the system default. To keep using it after upgrading, choose **Apple > 시스템 기본 음성** once and save. Other languages continue to use Apple. See [voice comparison and latency measurements](docs/TTS.md).
 
-1. Set the output language. Open **설정** with the gear button or Command+, while idle.
+1. Set the output language. Open **설정** with the gear button or Command+, while idle. Choose **목소리**.
 2. With the meeting microphone off, choose an engine for English, select a voice and press **미리 듣기**. Switch engines to compare the two selections before saving. The preview speaks a fixed sentence directly through the Mac's physical output. It never records or uses the microphone or meeting cable. **저장** remembers the voice ID separately for each language. The Apple list uses the target locale and excludes novelty voices. If a saved voice is unavailable, select a new one. If Phonon fails to load, reinstall the app or select Apple explicitly.
-3. Optionally turn on **구간별 녹음 저장**, select a folder you control and save. Recording applies to meetings and both main window tests. A red indicator appears when enabled. Recording starts off after every launch. Choose a local folder outside cloud sync if the audio must stay on the Mac.
+3. In **기록 및 로그**, turn on **구간별 녹음 저장** if desired, select a folder you control and save. Recording applies to meetings and main window tests. A red indicator appears when enabled. Both recording and text export start off after every launch. Use a folder outside cloud sync to keep the files on this Mac.
 4. After stopping, open **최근 녹음** to compare speech and text side by side, or use the folder button. Each run has its own dated folder. Reopen any session later via its `index.html`. Keep the WAV files next to it. **지우기** clears the window only. To remove a saved recording, delete its folder in Finder.
 
 Each confirmed segment gets a sequence number, an input WAV, an output WAV if any audio played, and a UTF-8 JSON record. Input is the 16 kHz mono PCM fed to speech recognition, sliced by the recognizer's frame range. The most recent unconfirmed audio is buffered for up to two minutes. An unfinished draft or audible tail at stop is marked unconfirmed and is never synthesized.
 
 Output is the original mono Float32 signal for buffers acknowledged by the player as played back. It excludes warm-up sound, discarded buffers and anything sent to the device by other apps. A stop can omit part of the last in-flight buffer. Device volume, hardware conversion, meeting processing and the remote listener's audio are outside this measurement. JSON includes the language pair, voice ID, sample rates, input frame bounds, transcript, translation, confirmation-to-queue milliseconds and completion status.
+
+**받아쓰기와 번역문 저장** independently writes two UTF-8 files, `transcript.txt` and `translation.txt`, at the end of the session. Confirmed lines share a number and a start time relative to the session. An interrupted translation is marked **[번역 미완료]**. Text alone creates no WAV, JSON or HTML review files. Open **최근 원문** or the folder button. With both options enabled the review page remains the main link and JSON records also identify the selected models.
+
+**로그 저장...** exports a separate diagnostic JSON file. The last 200 events in memory include the language pair, model IDs, route, timing and error codes. Audio, transcripts, translations, keywords, device names and paths are excluded. **지우기** in this tab clears the in-memory log. Files already exported remain in the chosen directory.
 
 ## Connect to Zoom or Google Meet
 
@@ -43,9 +66,9 @@ Speech Relay automatically uses the installed **Speech Relay Mic** driver when a
 | Route | When to use it | What the receiving app opens |
 | --- | --- | --- |
 | Temporary aggregate | Try this first if your Mac has a working default input | A muted tap of the app output. The browser may also need macOS system audio permission. |
-| Optional [SpeechRelay-Mic installer](https://github.com/9bow/realtime-speech-translator/releases/download/v0.3.0/SpeechRelay-Mic-0.3.0-macos-arm64.pkg) | A Mac with no eligible default input, or a browser that cannot read the tap | A 48 kHz mono virtual microphone. The app writes to a separate hidden output that cannot become a system speaker. |
+| Optional [SpeechRelay-Mic installer](https://github.com/9bow/speech-relay/releases/download/v0.4.0/SpeechRelay-Mic-0.4.0-macos-arm64.pkg) | A Mac with no eligible default input, or a browser that cannot read the tap | A 48 kHz mono virtual microphone. The app writes to a separate hidden output that cannot become a system speaker. |
 
-The main app includes the [HAL plug-in](https://developer.apple.com/documentation/coreaudio/creating-an-audio-server-driver-plug-in) installer. Open **회의 연결 방법 > 전용 마이크 설치 파일 열기** to review it in Installer. If downloading the standalone package, verify the [checksum](https://github.com/9bow/realtime-speech-translator/releases/download/v0.3.0/SpeechRelay-Mic-0.3.0-macos-arm64.pkg.sha256) before opening it. The installer is unsigned and the plug-in uses an ad hoc signature. Stop if macOS blocks installation. Installation requires administrator approval and a restart. No driver installs automatically. See [installation, verification and removal](docs/BrowserCheck.md).
+The main app includes the [HAL plug-in](https://developer.apple.com/documentation/coreaudio/creating-an-audio-server-driver-plug-in) installer. Open **회의 연결 방법 > 전용 마이크 설치 파일 열기** to review it in Installer. If downloading the standalone package, verify the [checksum](https://github.com/9bow/speech-relay/releases/download/v0.4.0/SpeechRelay-Mic-0.4.0-macos-arm64.pkg.sha256) before opening it. The installer is unsigned and the plug-in uses an ad hoc signature. Stop if macOS blocks installation. Installation requires administrator approval and a restart. No driver installs automatically. See [installation, verification and removal](docs/BrowserCheck.md).
 
 Keep an existing physical default input. If **System Settings > Sound > Input** has no selection after installation, select **Speech Relay Mic** there and reopen the browser. The app never sets system defaults. Expect **회의용 마이크 (드라이버)** when the plug-in is present. Re-select the named microphone in Meet after changing routes because the devices have different IDs.
 
@@ -78,7 +101,7 @@ On a Mac mini with no physical input, Zoom Workplace 7.3.0 previously recorded a
 
 ### Compare browser input without joining a call
 
-For a new Mac, the [v0.3.0 browser test kit](https://github.com/9bow/realtime-speech-translator/releases/download/v0.3.0/SpeechRelay-Chrome-Check-v0.3.0.zip) includes both app archives, the optional driver package, checksums, the bundled checker and a version with local replay transcription. Verify the [kit checksum](https://github.com/9bow/realtime-speech-translator/releases/download/v0.3.0/SpeechRelay-Chrome-Check-v0.3.0.zip.sha256) and follow the included README. The steps below use just the main app.
+For a new Mac, the [v0.4.0 browser test kit](https://github.com/9bow/speech-relay/releases/download/v0.4.0/SpeechRelay-Chrome-Check-v0.4.0.zip) includes both app archives, the optional driver package, checksums, the bundled checker and a version with local replay transcription. Verify the [kit checksum](https://github.com/9bow/speech-relay/releases/download/v0.4.0/SpeechRelay-Chrome-Check-v0.4.0.zip.sha256) and follow the included README. The steps below use just the main app.
 
 1. Close meeting tabs and the receiver, stop interpreting and leave **Speech Relay Mic** on. In **회의 연결 방법 > 브라우저 수신 점검**, choose the browser used for the meeting. This opens a local file. If device labels are hidden, **장치 이름 확인** briefly opens the default input for permission and stops it before any recording.
 2. Click **기본 설정으로 시험**. When the app indicates an active reader, click **예문 송출**. The page records up to 15 seconds from the explicitly selected Speech Relay input. It rejects a missing, ambiguous or mismatched device. Stop early if the app still shows **연결 대기**.
@@ -104,7 +127,7 @@ The **Speech Relay Receiver** download is a separate diagnostic app. It is not n
 
 ## Runtime design
 
-The design draws on [9bow/OST](https://github.com/9bow/OST), especially its separation of Apple speech and translation providers and its handling of provisional results. Speech Relay transcribes only the selected microphone. Its virtual microphone tap is limited to this app's output.
+Speech Relay uses [9bow/OST 0.3.9](https://github.com/9bow/OST/tree/v0.3.9) for its model catalog, installer, vocabulary and MLX adapters. It captures only the selected microphone. Its virtual microphone tap is limited to this app's output. The default path is shown below.
 
 ```text
 Microphone -> 16 kHz mono PCM -> Apple Speech -> final text -> Apple Translation
@@ -118,7 +141,7 @@ Meeting microphone <- Speech Relay Mic <- AVAudioEngine <- speech synthesis
 - During continuous Korean speech, a complete sentence or a substantial coordinated clause with context on both sides can be translated early. After three seconds of unconfirmed audio the app can also check for a complete predicate during a 320 ms pause. Elapsed time alone never splits a word. These rules are conservative. A condition, quotation or late predicate may need the rest of the sentence.
 - The app checks the boundary against the final text and uses [word timestamps](https://developer.apple.com/documentation/speech/speechtranscriber/resultattributeoption/audiotimerange) to pass remaining audio to a fresh recognizer. If the boundary cannot be verified, the whole unconfirmed phrase is reconsidered with more context. The microphone stays open. The in-memory buffer holds up to 16 seconds of recent input, and replayed samples are recorded only once. If the phrase extends beyond the buffer, recognition continues until a pause or a natural final.
 - Nearby Korean final fragments stay together until a sentence or verified clause ends, the input has a gap of at least a second, or recognition updates stop for 1.2 seconds. Drafts remain in the preview. Normal end of input flushes final text and stopping cancels pending speech.
-- [TranslationSession](https://developer.apple.com/documentation/translation/translationsession) uses installed models and requests the low-latency strategy on macOS 26.4 and later. On earlier macOS 26 releases it uses the available on-device strategy.
+- [TranslationSession](https://developer.apple.com/documentation/translation/translationsession) uses installed models and requests the selected strategy on macOS 26.4 and later. Earlier macOS 26 releases use the available on-device strategy.
 - [Phonon](Sources/SpeechRelay/PhononVoice.swift) streams 24 kHz audio through Core ML on the CPU. Its model and preset load before capture. The Apple engine uses [AVSpeechSynthesizer.write](https://developer.apple.com/documentation/avfaudio/avspeechsynthesizer/write(_:tobuffercallback:)). Both engines feed a player bound to the selected output. Capture continues during playback. The pipeline limits queued work and reports overload if it cannot keep up.
 - **확정 후 합성** measures time from transcript confirmation to queuing the first audio buffer, including any wait behind earlier speech. It excludes endpoint detection, the remaining playback delay and meeting network latency.
 - The window shows up to 50 confirmed lines. Recording is opt-in and independent of this limit. Speech Relay does not send speech or text to a model service. The meeting app transmits the translated audio according to its own settings.
@@ -139,18 +162,31 @@ The default suite checks simulated providers, Korean clause boundaries, routes, 
 
 The public microphone tests verify stable identity, reconnection, reader loss and unchanged default devices. They destroy only temporary aggregates. With the driver installed they check hidden playback and persistence after shutdown. Run away from calls with recording apps closed. The [browser checklist](docs/BrowserCheck.md) tests a receiving client separately.
 
+To exercise the optional models, install all four Qwen models from **설정 > 모델**, prepare English Apple Dictation and build the app. This adds an offscreen settings test, a corruption check on a temporary copy and mixed Apple/MLX example sessions. The test runner needs the same Metal library as the app.
+
+```sh
+swift test -c release --no-parallel
+bin="$(swift build -c release --show-bin-path)"
+cp "dist/Speech Relay.app/Contents/Resources/mlx-swift_Cmlx.bundle/default.metallib" \
+  "$bin/SpeechRelayPackageTests.xctest/Contents/MacOS/mlx.metallib"
+RELAY_MLX_MODELS="$HOME/Library/Application Support/Speech Relay" \
+  RELAY_PHONON_PACK="dist/Speech Relay.app/Contents/Resources/Phonon" \
+  RELAY_DICTATION_TEST=1 RELAY_INTEGRATION=1 RELAY_PUBLIC_MIC_TEST=1 \
+  swift test -c release --skip-build --no-parallel
+```
+
 ## Releases
 
 The [Build Release workflow](.github/workflows/release.yml) follows the manual build and tag publication model used by [9bow/OST](https://github.com/9bow/OST/blob/main/.github/workflows/release.yml). Run it on a branch with publishing off to test and store a workflow artifact. To publish, update the bundle version in `Resources/Info.plist`, add `docs/releases/v<VERSION>.md`, push a matching version tag, and dispatch **Build Release** on that tag with **publish** enabled. The macOS job runs the default tests, builds both apps and the driver, runs the plug-in in a test host, checks signatures after extraction, synthesizes speech with the packaged model and generates the browser kit and checksums. Only the release job can write repository contents.
 
-To reproduce the package checks locally, run `RELEASE_TAG=v0.3.0 ./scripts/package-release.sh`. The two app archives contain only the app bundles. Session data, generated examples and local preferences stay outside the archives.
+To reproduce the package checks locally, run `RELEASE_TAG=v0.4.0 ./scripts/package-release.sh`. The two app archives contain only the app bundles. Session data, generated examples and local preferences stay outside the archives.
 
 ## Adding models
 
-[Interpreter.swift](Sources/SpeechRelay/Interpreter.swift) defines the provider contracts. [SessionModel.swift](Sources/SpeechRelay/SessionModel.swift) creates the providers for each run. Replace individual providers there and keep the capture and playback routing unchanged.
+[Interpreter.swift](Sources/SpeechRelay/Interpreter.swift) defines the provider contracts. [ModelSettings.swift](Sources/SpeechRelay/ModelSettings.swift) stores the choices. [MLXModels.swift](Sources/SpeechRelay/MLXModels.swift) selects the Apple or MLX providers for each run.
 
 - A `Recognizing` adapter exposes the source language, consumes 16 kHz mono Int16 blocks and reports provisional or final text with start and end frames on the input sample clock. When recording is enabled, forward the same blocks to the recorder before reporting the corresponding results.
 - A `Translating` adapter receives one confirmed utterance at a time and returns target text in order.
 - A `Synthesizing` adapter streams mono Float32 blocks at a stable sample rate and must honor stop. Implement `OutputVoice` for a selectable engine to provide its name and stable ID for recordings and warm it up before capture.
 
-MLX and remote services are extension points. No MLX weights or external inference clients are bundled. Keep expensive inference off the main actor. For a network provider, add explicit user opt-in, describe what leaves the Mac and update the local-only indicator before enabling it.
+No MLX weights or external inference clients are bundled. Keep expensive inference off the main actor. For a network provider, add explicit user opt-in, describe what leaves the Mac and update the local-only indicator before enabling it.

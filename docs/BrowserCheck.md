@@ -4,6 +4,8 @@ Use this kit on an Apple Silicon Mac with macOS 26 or later. Quit old copies of 
 
 ## Set up
 
+Open `Guide/index.html` in the extracted kit for illustrated steps in Korean. The same guide is in **설정 > 사용 방법**. Keep the guide images next to the HTML file. You can test with the default Apple models without downloading any MLX weights.
+
 1. In the extracted kit folder, run `shasum -a 256 -c ./*.sha256`. Extract the main app ZIP into a fresh folder. The Receiver ZIP is for a separate native level check.
 2. Check **System Settings > Sound > Input**. Keep a working physical input selected when one exists. Keep system output, alerts and meeting speakers on physical devices.
 3. For a Mac with no eligible default input, or to avoid the process tap for a browser, open **회의 연결 방법 > 전용 마이크 설치 파일 열기** in the app or use the identical **SpeechRelay-Mic** package in this kit. Finish installation once and restart macOS. This is a system-wide change requiring administrator approval. No BlackHole installation is required. The package contains only `/Library/Audio/Plug-Ins/HAL/SpeechRelay.driver`. It has no install scripts. When no other default input exists, select **Speech Relay Mic** in Sound if needed. Reopen the browser after the device change.

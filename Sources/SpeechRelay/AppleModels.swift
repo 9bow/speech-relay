@@ -1,28 +1,49 @@
 import AVFoundation
 import Translation
 
+extension TranslationModel {
+    @available(macOS 26.4, *)
+    var strategy: TranslationSession.Strategy { self == .highFidelity ? .highFidelity : .lowLatency }
+
+    func configuration(source: Language, target: Language) -> TranslationSession.Configuration {
+        let from = source.locale.language
+        let to = target.locale.language
+        if #available(macOS 26.4, *) {
+            return .init(source: from, target: to, preferredStrategy: strategy)
+        }
+        return .init(source: from, target: to)
+    }
+
+    func status(source: Language, target: Language) async -> LanguageAvailability.Status {
+        let availability: LanguageAvailability
+        if #available(macOS 26.4, *) {
+            availability = LanguageAvailability(preferredStrategy: strategy)
+        } else {
+            availability = LanguageAvailability()
+        }
+        return await availability.status(from: source.locale.language, to: target.locale.language)
+    }
+}
+
 @MainActor
 final class AppleTranslator: Translating {
     // TranslationSession is not Sendable. The interpreter has one serial translation consumer.
     private nonisolated(unsafe) let session: TranslationSession
 
-    init(source: Language, target: Language) async throws {
+    init(source: Language, target: Language, model: TranslationModel = .lowLatency) async throws {
         guard source != target else { throw RelayError("입력과 출력 언어를 다르게 선택해 주세요.") }
+        guard !model.isMLX, model != .highFidelity || TranslationModel.supportsHighFidelity else {
+            throw RelayError("선택한 번역 모델을 사용할 수 없습니다.")
+        }
         let from = source.locale.language
         let to = target.locale.language
-        let availability: LanguageAvailability
-        if #available(macOS 26.4, *) {
-            availability = LanguageAvailability(preferredStrategy: .lowLatency)
-        } else {
-            availability = LanguageAvailability()
-        }
-        switch await availability.status(from: from, to: to) {
+        switch await model.status(source: source, target: target) {
         case .installed: break
         case .supported: throw RelayError.translationPack
         default: throw RelayError("이 언어 조합은 Apple 번역에서 지원하지 않습니다.")
         }
         if #available(macOS 26.4, *) {
-            session = TranslationSession(installedSource: from, target: to, preferredStrategy: .lowLatency)
+            session = TranslationSession(installedSource: from, target: to, preferredStrategy: model.strategy)
         } else {
             session = TranslationSession(installedSource: from, target: to)
         }

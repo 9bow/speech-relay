@@ -43,4 +43,6 @@ struct RelayError: LocalizedError, Equatable {
     static let noVoice = RelayError("시스템 설정에서 해당 언어의 음성을 설치해 주세요.")
     static let phonon = RelayError("Phonon 음성을 만들 수 없습니다. 앱을 다시 설치하거나 설정에서 Apple 음성을 선택해 주세요.")
     static let translationPack = RelayError("선택한 언어의 번역 팩이 필요합니다.")
+    static let missingModel = RelayError("설정 > 모델에서 선택한 MLX 모델을 먼저 다운로드하세요.")
+    static let invalidModel = RelayError("MLX 모델 파일이 손상되었습니다. 설정에서 모델을 삭제하고 다시 다운로드하세요.")
 }

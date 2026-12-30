@@ -61,6 +61,8 @@ struct RecordingTests {
         #expect(html.contains("A &amp; B"))
         #expect(!html.contains("<test>"))
         #expect(html.contains("미완료"))
+        #expect(html.contains("Apple Speech"))
+        #expect(!html.contains("transcript.txt"))
         let entry = try loadRecord(1, in: recording.folder)
         #expect(entry.confirmationToQueueMS == 39)
         #expect(entry.complete)
@@ -122,6 +124,77 @@ struct RecordingTests {
         _ = try await recording.finish().value
         let input = try samples("0001-input.wav", in: recording.folder)
         #expect(input.map { Int(($0 * 32768).rounded()) } == [40, 90, 30])
+    }
+
+    @Test func textOnlyPreservesTimeAndUntranslatedRowsButNeverWritesMedia() async throws {
+        let recording = try SessionRecording(parent: URL(filePath: "/tmp"), source: .korean, target: .english,
+                                             voice: ("Voice", "voice-id"), example: false,
+                                             saveAudio: false, saveText: true)
+        defer { try? FileManager.default.removeItem(at: recording.folder) }
+        recording.appendInput([32000, -24000])
+        let frame = Int64(inputRate * 3723)
+        let first = recording.begin(Transcript(text: "안녕하세요.", startFrame: frame, endFrame: frame + 5, isFinal: true))
+        first.translation = "Hello,\r\nworld."
+        first.receipt(for: VoiceBlock(samples: [0.7], rate: 16_000))()
+        first.synthesisEnded()
+        _ = recording.begin(Transcript(text: "다음", startFrame: frame + 16000, endFrame: frame + 17000, isFinal: true))
+        let url = try await recording.finish(draft: "미확정").value
+        let original = try #require(url)
+        #expect(original.lastPathComponent == "transcript.txt")
+        let translation = recording.folder.appending(path: "translation.txt")
+        #expect(try String(contentsOf: original, encoding: .utf8) == "0001 [01:02:03] 안녕하세요.\n0002 [01:02:04] 다음\n")
+        #expect(try String(contentsOf: translation, encoding: .utf8) == "0001 [01:02:03] Hello, world.\n0002 [01:02:04] [번역 미완료]\n")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: recording.folder.path).sorted() ==
+                ["transcript.txt", "translation.txt"])
+    }
+
+    @Test func textWithoutFinalsLeavesNoFiles() async throws {
+        let recording = try SessionRecording(parent: URL(filePath: "/tmp"), source: .english, target: .korean,
+                                             voice: ("Voice", "id"), example: false, saveAudio: false, saveText: true)
+        defer { try? FileManager.default.removeItem(at: recording.folder) }
+        recording.appendInput([3000])
+        let url = try await recording.finish(draft: "not ready").value
+        #expect(url == nil)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: recording.folder.path).isEmpty)
+    }
+
+    @Test func textIncludesRepeatedLinesBeyondDisplayLimit() async throws {
+        let recording = try SessionRecording(parent: URL(filePath: "/tmp"), source: .korean, target: .english,
+                                             voice: ("Voice", "id"), example: false, saveAudio: false, saveText: true)
+        defer { try? FileManager.default.removeItem(at: recording.folder) }
+        for i in 0..<65 {
+            let start = Int64(i * inputRate)
+            let clip = recording.begin(Transcript(text: "확인", startFrame: start, endFrame: start + 1, isFinal: true))
+            clip.translation = "Confirmed \(i)"
+        }
+        _ = try await recording.finish().value
+        let url = recording.folder.appending(path: "translation.txt")
+        let lines = try String(contentsOf: url, encoding: .utf8).split(separator: "\n")
+        #expect(lines.count == 65)
+        #expect(lines.first == "0001 [00:00:00] Confirmed 0")
+        #expect(lines.last == "0065 [00:01:04] Confirmed 64")
+    }
+
+    @Test func simultaneousExportsKeepReviewAndExcludeDraftFromText() async throws {
+        let settings = ModelSettings(recognition: .dictation, translation: .highFidelity, keywords: "hidden-term")
+        let recording = try SessionRecording(parent: URL(filePath: "/tmp"), source: .korean, target: .english,
+                                             voice: ("Voice", "id"), example: false, models: settings, saveText: true)
+        defer { try? FileManager.default.removeItem(at: recording.folder) }
+        recording.appendInput([7, 9, 12, 13])
+        let first = recording.begin(Transcript(text: "네", startFrame: 0, endFrame: 2, isFinal: true))
+        first.translation = "Yes"
+        let url = try await recording.finish(draft: "아직").value
+        #expect(url?.pathExtension == "html")
+        let page = try String(contentsOf: #require(url), encoding: .utf8)
+        #expect(page.contains(settings.recognition.title) && page.contains(settings.translation.title))
+        #expect(page.contains("transcript.txt") && page.contains("translation.txt"))
+        let entry = try loadRecord(1, in: recording.folder)
+        #expect(entry.recognitionModel == "dictation" && entry.translationModel == "highFidelity")
+        #expect(try loadRecord(2, in: recording.folder).original == "아직")
+        let text = try String(contentsOf: recording.folder.appending(path: "transcript.txt"), encoding: .utf8)
+        #expect(text == "0001 [00:00:00] 네\n")
+        let metadata = try String(contentsOf: recording.folder.appending(path: "0001.json"), encoding: .utf8)
+        #expect(!metadata.contains("hidden-term"))
     }
 }
 

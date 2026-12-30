@@ -106,7 +106,7 @@ struct RelayView: View {
             Button("설정", systemImage: "gearshape") { showingSettings = true }
                 .keyboardShortcut(",", modifiers: .command)
                 .disabled(model.active)
-                .help("목소리 및 녹음 설정")
+                .help("받아쓰기와 번역 모델, 키워드, 목소리, 기록 및 로그 설정")
         }
     }
 
@@ -231,7 +231,9 @@ struct RelayView: View {
                 if model.recordingFolder != nil {
                     let isRecording = model.phase == .live || model.phase == .preview ||
                         model.phase == .testing || model.phase == .sendingExample
-                    Label(isRecording ? "녹음 중" : "녹음 켜짐", systemImage: "record.circle")
+                    let state = model.savesAudio ? (isRecording ? "녹음 중" : "녹음 켜짐")
+                        : (isRecording ? "텍스트 기록 중" : "텍스트 기록 켜짐")
+                    Label(state, systemImage: model.savesAudio ? "record.circle" : "doc.text")
                         .font(.callout).foregroundStyle(.red)
                 }
                 Spacer()
@@ -240,14 +242,15 @@ struct RelayView: View {
                         .help("문장을 확정한 시점부터 첫 음성 버퍼를 출력 대기열에 넣기까지 걸린 시간입니다.")
                 }
                 if let page = model.lastReview, !model.active {
-                    Button("최근 녹음", systemImage: "play.rectangle") {
+                    Button(page.pathExtension == "txt" ? "최근 원문" : "최근 녹음",
+                           systemImage: page.pathExtension == "txt" ? "doc.text" : "play.rectangle") {
                         NSWorkspace.shared.open(page)
                     }
                     .buttonStyle(.plain).foregroundStyle(accent)
                     Button("폴더 열기", systemImage: "folder") {
                         NSWorkspace.shared.activateFileViewerSelecting([page])
                     }
-                    .labelStyle(.iconOnly).buttonStyle(.plain).help("녹음 폴더 열기")
+                    .labelStyle(.iconOnly).buttonStyle(.plain).help("기록 폴더 열기")
                 }
                 if !model.lines.isEmpty && !model.active {
                     Button("지우기", systemImage: "trash", action: model.clear).buttonStyle(.plain)
@@ -331,7 +334,7 @@ struct RelayView: View {
         case .authorizing: return "마이크 권한을 기다리고 있습니다."
         case .preparing, .preparingExample: return "언어 모델을 준비하고 있습니다. 처음에는 다운로드가 필요할 수 있습니다."
         case .installing: return "번역 팩을 준비하고 있습니다."
-        case .saving: return "구간별 녹음을 저장하고 있습니다."
+        case .saving: return "세션 기록을 저장하고 있습니다."
         case .live, .sendingExample:
             if model.virtualMic != nil && !model.micInUse {
                 if model.phase == .live { return "마이크를 계속 듣고 있습니다. 수신 앱이 감지되지 않습니다." }
@@ -389,7 +392,16 @@ struct RelayView: View {
 
     private var setup: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Zoom과 Google Meet 연결").font(.headline)
+            HStack {
+                Text("Zoom과 Google Meet 연결").font(.headline)
+                Spacer()
+                if let guide = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "Guide") {
+                    Button("그림으로 보기", systemImage: "photo") {
+                        showingSetup = false
+                        NSWorkspace.shared.open(guide)
+                    }
+                }
+            }
             Text("1. Speech Relay Mic을 켜세요. 예문은 실제 마이크 없이도 시험할 수 있습니다.")
             Text("2. Zoom이나 Meet에서 마이크는 Speech Relay Mic으로, 스피커는 이어폰으로 설정하세요.")
             if model.devices.driverFeed != nil {

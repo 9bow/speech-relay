@@ -28,7 +28,13 @@ final class SessionModel {
     private(set) var installation: TranslationSession.Configuration?
     private(set) var needsPack = false
     private(set) var recordingFolder: URL?
+    private(set) var savesAudio = false
+    private(set) var savesText = false
     private(set) var lastReview: URL?
+    private(set) var diagnostics = DiagnosticLog()
+    let library: ModelLibrary
+    private var modelChoices: [String: String]
+    var models: ModelSettings { .load(from: modelChoices, source: source, target: target) }
     private let defaults: UserDefaults
     private let readerIsRunning: (VirtualMicrophone) -> Bool
     private let phononPack: URL?
@@ -45,14 +51,37 @@ final class SessionModel {
         return try AppleVoice(target, identifier: identifier)
     }
 
-    func applySettings(voiceID: String, recordingFolder: URL?) {
+    func applySettings(voiceID: String, recordingFolder: URL?, models: ModelSettings? = nil,
+                       saveAudio: Bool = true, saveText: Bool = false) {
         guard !active else { return }
+        if let models {
+            models.store(in: &modelChoices, source: source, target: target)
+            defaults.set(modelChoices, forKey: "modelChoices")
+        }
         // An empty ID explicitly selects the system default even when Phonon is available.
         voices[target.rawValue] = voiceID
         defaults.set(voices, forKey: "voices")
-        self.recordingFolder = recordingFolder
+        self.recordingFolder = saveAudio || saveText ? recordingFolder : nil
+        savesAudio = recordingFolder != nil && saveAudio
+        savesText = recordingFolder != nil && saveText
+        needsPack = false
         message = nil
+        note(.settingsSaved)
     }
+
+    func note(_ event: DiagnosticLog.Event, models selection: ModelSettings? = nil,
+              milliseconds: Int? = nil, error: Error? = nil) {
+        let selected = selection ?? models
+        let output: DiagnosticLog.Entry.Output = virtualMic != nil
+            ? (virtualMic?.feed != nil ? .driver : .aggregate) : (cableID.isEmpty ? .preview : .cable)
+        diagnostics.append(.init(time: Date(), event: event, source: source.id, target: target.id,
+            recognition: selected.recognition.rawValue, translation: selected.translation.rawValue,
+            output: output, hasDefaultInput: devices.defaultInput != 0, hasReader: micInUse,
+            milliseconds: milliseconds, errorCode: error.map { ($0 as NSError).code },
+            failure: error.map(DiagnosticLog.Failure.init)))
+    }
+
+    func clearDiagnostics() { diagnostics = DiagnosticLog() }
 
     private let microphone = Microphone()
     private var interpreter: Interpreter?
@@ -63,8 +92,11 @@ final class SessionModel {
 
     init(defaults: UserDefaults = .standard,
          phononPack: URL? = Bundle.main.url(forResource: "Phonon", withExtension: nil),
+         library: ModelLibrary = ModelLibrary(),
          readerIsRunning: @escaping (VirtualMicrophone) -> Bool = { $0.isInUse }) {
         self.defaults = defaults
+        self.library = library
+        modelChoices = defaults.dictionary(forKey: "modelChoices") as? [String: String] ?? [:]
         self.phononPack = phononPack
         self.readerIsRunning = readerIsRunning
         voices = defaults.dictionary(forKey: "voices") as? [String: String] ?? [:]
@@ -81,8 +113,10 @@ final class SessionModel {
         do {
             virtualMic = try VirtualMicrophone(defaults: defaults)
             message = nil
+            note(.microphoneEnabled)
             refresh()
         } catch {
+            note(.failed, error: error)
             message = error.localizedDescription
         }
     }
@@ -92,6 +126,7 @@ final class SessionModel {
         stop()
         do {
             try virtualMic.close()
+            note(.microphoneDisabled)
             self.virtualMic = nil
             micInUse = false
             message = nil
@@ -109,13 +144,19 @@ final class SessionModel {
         guard let virtualMic else { return }
         do {
             try virtualMic.verify()
-            micInUse = readerIsRunning(virtualMic)
+            let reading = readerIsRunning(virtualMic)
+            if micInUse != reading {
+                micInUse = reading
+                note(reading ? .receiverConnected : .receiverDisconnected)
+            }
             if micInUse && message == RelayError.noReader.message { message = nil }
             if !micInUse && (phase == .preparingExample || phase == .sendingExample) {
+                note(.failed, error: RelayError.noReader)
                 stop()
                 message = RelayError.noReader.message
             }
         } catch {
+            note(.routeChanged)
             disableMicrophone()
             message = RelayError.deviceChanged.message
         }
@@ -145,6 +186,7 @@ final class SessionModel {
         if updated != devices { devices = updated }
         if virtualMic != nil { checkMicrophone() }
         if let activeRoute, !updated.supports(input: activeRoute.input, output: activeRoute.output) {
+            note(.routeChanged)
             stop()
             message = RelayError.deviceChanged.message
         }
@@ -200,6 +242,7 @@ final class SessionModel {
         }
         // Publishing the device doesn't mean a client has opened its input.
         guard mode != .meetingExample || micInUse else {
+            note(.failed, error: RelayError.noReader)
             message = RelayError.noReader.message
             return
         }
@@ -211,6 +254,12 @@ final class SessionModel {
             message = "마이크를 연결해 주세요."
             return
         }
+        let selection = models
+        if let issue = selection.issue(source: source, target: target) {
+            message = issue
+            return
+        }
+        note(.starting)
         phase = mode == .meetingExample ? .preparingExample : .preparing
         task = Task { [self] in
             defer { if !Task.isCancelled { finish() } }
@@ -221,10 +270,12 @@ final class SessionModel {
                         await AVCaptureDevice.requestAccess(for: .audio)
                     }
                 }
-                let translator = try await AppleTranslator(source: source, target: target)
+                let translator = try await selection.makeTranslator(source: source, target: target, library: library)
                 try Task.checkCancellation()
-                let recognizer = try await AppleRecognizer(language: source)
+                note(.translatorReady)
+                let recognizer = try await selection.makeRecognizer(source: source, library: library)
                 try Task.checkCancellation()
+                note(.recognizerReady)
                 let voice = try outputVoice(identifier: voiceID)
                 let rate = try await voice.warmUp(target.example)
 
@@ -261,7 +312,8 @@ final class SessionModel {
                 if let recordingFolder {
                     recording = try SessionRecording(
                         parent: recordingFolder, source: source, target: target,
-                        voice: voice.identity, example: example
+                        voice: voice.identity, example: example, models: selection,
+                        saveAudio: savesAudio, saveText: savesText
                     )
                     recognizer.recording = recording
                 }
@@ -271,9 +323,11 @@ final class SessionModel {
                 case .meeting: .live
                 case .meetingExample: .sendingExample
                 }
+                note(.listening)
                 try await relay.run(input, recording: recording) { [weak self] event in self?.receive(event) }
             } catch {
                 guard !Task.isCancelled else { return }
+                note(.failed, error: error)
                 needsPack = error as? RelayError == .translationPack
                 message = error.localizedDescription
             }
@@ -296,6 +350,7 @@ final class SessionModel {
     }
 
     private func finish() {
+        if active { note(.stopped) }
         microphone.stop()
         interpreter?.stop()
         interpreter = nil
@@ -315,7 +370,8 @@ final class SessionModel {
             do {
                 if let page = try await save.value { lastReview = page }
             } catch {
-                message = "녹음을 저장하지 못했습니다. \(error.localizedDescription)"
+                note(.saveFailed, error: error)
+                message = "기록을 저장하지 못했습니다. \(error.localizedDescription)"
             }
             phase = .idle
             saving = nil
@@ -331,24 +387,22 @@ final class SessionModel {
             lines.append(Line(original: text))
             if lines.count > 50 { lines.removeFirst() }
         case let .translation(original, text):
+            note(.translated)
             if let index = lines.firstIndex(where: { $0.original == original && $0.translation == nil }) {
                 lines[index].translation = text
             }
-        case let .synthesized(milliseconds): latency = milliseconds
+        case let .synthesized(milliseconds):
+            latency = milliseconds
+            note(.queued, milliseconds: milliseconds)
         }
     }
 
     func installPack() {
-        guard !active else { return }
+        guard !active, !models.translation.isMLX else { return }
         message = nil
         phase = .installing
-        let from = source.locale.language
-        let to = target.locale.language
-        if #available(macOS 26.4, *) {
-            installation = .init(source: from, target: to, preferredStrategy: .lowLatency)
-        } else {
-            installation = .init(source: from, target: to)
-        }
+        note(.downloadStarted)
+        installation = models.translation.configuration(source: source, target: target)
     }
 
     func packFinished(error: Error?) {
@@ -357,5 +411,6 @@ final class SessionModel {
         phase = .idle
         message = error?.localizedDescription
         needsPack = error != nil
+        note(error == nil ? .downloadCompleted : .downloadFailed, error: error)
     }
 }

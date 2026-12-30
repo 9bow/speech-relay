@@ -1,5 +1,6 @@
 import AVFoundation
 import Speech
+import CoreMedia
 
 // Ask Speech to finalize after a short pause. Only Speech's final results can be spoken.
 struct PauseDetector {
@@ -47,36 +48,104 @@ struct PauseDetector {
 }
 
 @MainActor
-final class AppleRecognizer: Recognizing {
-    let language: Language
-    private let transcriber: SpeechTranscriber
-    private let analyzer: SpeechAnalyzer
-    private let format: AVAudioFormat
-    private let locale: Locale
-    private var detector: PauseDetector
-    weak var recording: SessionRecording?
+enum AppleSpeechModule {
+    case speech(SpeechTranscriber, Locale)
+    case dictation(DictationTranscriber, Locale)
 
-    init(language: Language) async throws {
-        self.language = language
-        detector = PauseDetector(language: language)
-        guard SpeechTranscriber.isAvailable,
-              let locale = await SpeechTranscriber.supportedLocale(equivalentTo: language.locale) else {
-            throw RelayError("이 Mac에서 선택한 언어로 받아쓰기를 사용할 수 없습니다.")
+    static func make(_ language: Language, model: RecognitionModel) async throws -> Self {
+        if model == .dictation, let locale = await DictationTranscriber.supportedLocale(equivalentTo: language.locale) {
+            return .dictation(DictationTranscriber(locale: locale, contentHints: [],
+                transcriptionOptions: [.punctuation], reportingOptions: [.volatileResults],
+                attributeOptions: [.audioTimeRange]), locale)
         }
-        let module = SpeechTranscriber(locale: locale, preset: language == .korean
-            ? .timeIndexedProgressiveTranscription : .progressiveTranscription)
+        if model == .speech, SpeechTranscriber.isAvailable,
+           let locale = await SpeechTranscriber.supportedLocale(equivalentTo: language.locale) {
+            return .speech(SpeechTranscriber(locale: locale, preset: language == .korean
+                ? .timeIndexedProgressiveTranscription : .progressiveTranscription), locale)
+        }
+        throw RelayError("이 Mac에서 선택한 언어로 해당 받아쓰기 모델을 사용할 수 없습니다.")
+    }
+
+    var module: any SpeechModule {
+        switch self {
+        case .speech(let value, _): value
+        case .dictation(let value, _): value
+        }
+    }
+
+    private var inputFormat: AVAudioFormat? {
+        get async {
+            await module.availableCompatibleAudioFormats.first {
+                $0.sampleRate == Double(inputRate) && $0.channelCount == 1 && $0.commonFormat == .pcmFormatInt16
+            }
+        }
+    }
+
+    var installed: Bool {
+        get async {
+            // AssetInventory can return a request even for a locally usable language.
+            let locales: [Locale]
+            let locale: Locale
+            switch self {
+            case .speech(_, let selected):
+                locales = await SpeechTranscriber.installedLocales
+                locale = selected
+            case .dictation(_, let selected):
+                locales = await DictationTranscriber.installedLocales
+                locale = selected
+            }
+            guard locales.contains(where: { $0.identifier == locale.identifier }) else { return false }
+            return await inputFormat != nil
+        }
+    }
+
+    func install() async throws {
         if let request = try await AssetInventory.assetInstallationRequest(supporting: [module]) {
             try await request.downloadAndInstall()
         }
-        try Task.checkCancellation()
-        guard let format = await module.availableCompatibleAudioFormats.first(where: {
-            $0.sampleRate == Double(inputRate) && $0.channelCount == 1 && $0.commonFormat == .pcmFormatInt16
-        }) else { throw RelayError.audioFormat }
-        self.format = format
-        self.locale = locale
-        transcriber = module
-        analyzer = SpeechAnalyzer(modules: [module])
+    }
+
+    func prepare(terms: [String]) async throws -> (SpeechAnalyzer, AVAudioFormat) {
+        guard let format = await inputFormat else { throw RelayError.audioFormat }
+        let analyzer = SpeechAnalyzer(modules: [module])
+        if case .dictation = self, !terms.isEmpty {
+            let context = AnalysisContext()
+            context.contextualStrings = [.general: terms]
+            try await analyzer.setContext(context)
+        }
         try await analyzer.prepareToAnalyze(in: format)
+        return (analyzer, format)
+    }
+
+    func results(_ handle: (AttributedString, CMTimeRange, Bool) throws -> Void) async throws {
+        switch self {
+        case .speech(let speech, _):
+            for try await result in speech.results { try handle(result.text, result.range, result.isFinal) }
+        case .dictation(let dictation, _):
+            for try await result in dictation.results { try handle(result.text, result.range, result.isFinal) }
+        }
+    }
+}
+
+@MainActor
+final class AppleRecognizer: RecordingRecognizer {
+    let language: Language
+    private let transcriber: AppleSpeechModule
+    private let analyzer: SpeechAnalyzer
+    private let format: AVAudioFormat
+    private let settings: ModelSettings
+    private var detector: PauseDetector
+    weak var recording: SessionRecording?
+
+    init(language: Language, settings: ModelSettings = .init()) async throws {
+        self.language = language
+        self.settings = settings
+        detector = PauseDetector(language: language)
+        let module = try await AppleSpeechModule.make(language, model: settings.recognition)
+        try await module.install()
+        try Task.checkCancellation()
+        transcriber = module
+        (analyzer, format) = try await module.prepare(terms: settings.activeTerms)
     }
 
     private func audioInput(_ samples: [Int16]) throws -> AnalyzerInput {
@@ -96,12 +165,12 @@ final class AppleRecognizer: Recognizing {
             try await analyze(input, module, engine, clauses: clauses, report: report)
             guard let clauses, clauses.restart() else { return }
             try Task.checkCancellation()
-            module = SpeechTranscriber(locale: locale, preset: .timeIndexedProgressiveTranscription)
-            engine = SpeechAnalyzer(modules: [module])
+            module = try await AppleSpeechModule.make(language, model: settings.recognition)
+            (engine, _) = try await module.prepare(terms: settings.activeTerms)
         }
     }
 
-    private func analyze(_ input: AudioInput, _ transcriber: SpeechTranscriber, _ analyzer: SpeechAnalyzer,
+    private func analyze(_ input: AudioInput, _ transcriber: AppleSpeechModule, _ analyzer: SpeechAnalyzer,
                          clauses: KoreanClauses?, report: @escaping @MainActor (Transcript) -> Void) async throws {
         let offset = clauses?.offset ?? 0
         let (audio, sink) = AsyncStream.makeStream(of: AnalyzerInput.self, bufferingPolicy: .bufferingOldest(32))
@@ -148,21 +217,21 @@ final class AppleRecognizer: Recognizing {
             sink.finish()
         }
         try await withTaskCancellationHandler {
-            for try await result in transcriber.results {
+            try await transcriber.results { text, range, isFinal in
                 try Task.checkCancellation()
-                let start = result.range.start.seconds
-                let end = result.range.end.seconds
-                guard start.isFinite, end.isFinite else { continue }
+                let start = range.start.seconds
+                let end = range.end.seconds
+                guard start.isFinite, end.isFinite else { return }
                 let transcript = Transcript(
-                    text: String(result.text.characters),
+                    text: String(text.characters),
                     startFrame: offset + Int64((start * Double(inputRate)).rounded()),
                     endFrame: offset + Int64((end * Double(inputRate)).rounded()),
-                    isFinal: result.isFinal
+                    isFinal: isFinal
                 )
                 if let clauses {
-                    endingFrame = !result.isFinal && Utterances.hasKoreanEnding(transcript.text)
+                    endingFrame = !isFinal && Utterances.hasKoreanEnding(transcript.text)
                         ? transcript.endFrame : -1
-                    if let line = clauses.receive(transcript, timedText: result.text) { report(line) }
+                    if let line = clauses.receive(transcript, timedText: text) { report(line) }
                 } else {
                     report(transcript)
                 }

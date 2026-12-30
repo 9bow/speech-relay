@@ -1,8 +1,13 @@
 import Foundation
 
 enum ReviewPage {
-    @concurrent static func write(_ records: [SegmentRecord], in folder: URL) async throws -> URL {
+    @concurrent static func write(_ records: [SegmentRecord], in folder: URL, includesText: Bool) async throws -> URL {
         let first = records[0]
+        let models = [first.recognitionModel.flatMap(RecognitionModel.init)?.title,
+                      first.translationModel.flatMap(TranslationModel.init)?.title].compactMap { $0 }
+        let links = includesText
+            ? #"<p><a href="transcript.txt">원문 TXT</a> / <a href="translation.txt">번역문 TXT</a></p>"#
+            : ""
         let url = folder.appending(path: "index.html")
         let html = """
         <!doctype html>
@@ -18,7 +23,7 @@ enum ReviewPage {
         h1 { margin: 0; font-size: 28px } h2 { font-size: 14px; color: var(--accent); margin: 0 }
         section { margin-top: 22px; padding: 20px 24px; border-radius: 17px; background: var(--paper) }
         header { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; align-items: baseline }
-        small,footer,header { color: var(--muted); font-size: 13px } b { color: var(--accent) }
+        small,footer,header { color: var(--muted); font-size: 13px } b,a { color: var(--accent) }
         article { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 26px; margin-top: 16px }
         div { display: flex; flex-direction: column } p { flex: 1; margin: 6px 0 16px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 18px }
         audio { width: 100%; height: 40px } footer { margin-top: 24px }
@@ -26,6 +31,8 @@ enum ReviewPage {
         </style></head><body>
         <h1>Speech Relay 녹음 기록</h1>
         <p>\(first.example ? "예문" : "마이크") / \(escape(first.source)) -&gt; \(escape(first.target)) / \(escape(first.voice)) / \(records.count)개 구간</p>
+        <small>\(escape(models.joined(separator: " / ")))</small>
+        \(links)
         \(records.map(row).joined(separator: "\n"))
         <footer>입력 시각은 세션 시작을 기준으로 합니다. 지연은 문장 확정부터 첫 음성 버퍼를 재생 대기열에 넣기까지입니다.
         출력은 앱이 재생을 확인한 구간입니다. 회의 앱의 처리 및 전송 시간은 포함하지 않습니다.</footer>
