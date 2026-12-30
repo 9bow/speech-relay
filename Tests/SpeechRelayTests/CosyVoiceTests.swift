@@ -4,6 +4,17 @@ import Testing
 
 @MainActor
 struct CosyVoiceTests {
+    @Test func englishInstructionOnlyForKoreanPersonalReferences() {
+        let personal = CosyVoice.personal
+        let standard = "You are a helpful assistant."
+        #expect(CosyVoice.instruction(id: personal, source: .korean, target: .english) == "Speak clearly in English.")
+        #expect(CosyVoice.instruction(id: personal, source: .english, target: .korean) == standard)
+        #expect(CosyVoice.instruction(id: personal, source: .japanese, target: .english) == standard)
+        for speaker in PhononSpeaker.allCases {
+            #expect(CosyVoice.instruction(id: CosyVoice.preset(speaker), source: .korean, target: .english) == standard)
+        }
+    }
+
     @Test func missingPackDoesNotDownloadOrFallBack() throws {
         let root = URL(filePath: "/tmp").appending(path: UUID().uuidString)
         let model = SessionModel(defaults: MemoryDefaults(), library: ModelLibrary(root: root))
@@ -55,6 +66,20 @@ struct CosyVoiceTests {
         #expect(reference.rate == 16_000)
         #expect(reference.audio.count == 3 * 16_000 * 4)
         #expect(reference.transcript == nil)
+    }
+
+    @Test func cancellingAtFirstProgressDoesNotDownload() async throws {
+        let pack = CosyPack(root: URL(filePath: "/tmp").appending(path: UUID().uuidString))
+        let task = Task {
+            try await pack.install { progress in
+                #expect(progress.verified == 0)
+                #expect(progress.total == 14)
+                #expect(progress.file == "config.json")
+                withUnsafeCurrentTask { $0?.cancel() }
+            }
+        }
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(!FileManager.default.fileExists(atPath: pack.root.path))
     }
 
     @Test func missingWeightsFailOfflineVerification() throws {

@@ -28,6 +28,8 @@ final class RelayDelegate: NSObject, NSApplicationDelegate {
     let model = SessionModel()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Avoid long ANE compilation on first CAM++ use. Preserve explicit launch overrides.
+        setenv("SPEECH_COREML_COMPUTE_UNITS", "cpu", 0)
         model.recoverMicrophone()
     }
 

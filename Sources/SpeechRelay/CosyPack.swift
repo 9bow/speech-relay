@@ -45,11 +45,19 @@ struct CosyPack: Sendable {
         }
     }
 
-    func install() async throws {
+    struct Progress: Sendable {
+        let verified: Int
+        let total: Int
+        let file: String
+    }
+
+    func install(progress: @MainActor @Sendable (Progress) -> Void = { _ in }) async throws {
         let manager = FileManager.default
-        for file in Self.files {
+        for (index, file) in Self.files.enumerated() {
             try Task.checkCancellation()
             let target = root.appending(path: file.path)
+            await progress(Progress(verified: index, total: Self.files.count, file: target.lastPathComponent))
+            try Task.checkCancellation()
             if try valid(target, hash: file.hash) { continue }
             try manager.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true,
                                         attributes: [.posixPermissions: 0o700])

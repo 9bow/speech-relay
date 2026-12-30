@@ -36,6 +36,12 @@ final class CosyVoice: OutputVoice {
     static let personal = "cosyvoice3/personal"
     static func preset(_ speaker: PhononSpeaker) -> String { "cosyvoice3/" + speaker.rawValue }
 
+    static func instruction(id: String, source: Language, target: Language) -> String {
+        id == personal && source == .korean && target == .english
+            ? "Speak clearly in English." : "You are a helpful assistant."
+    }
+
+    private let instruction: String
     let identity: (name: String, id: String)
     private let pack: CosyPack
     private var presetVoice: PhononVoice?
@@ -50,6 +56,7 @@ final class CosyVoice: OutputVoice {
         self.source = source
         self.pack = pack
         language = String(describing: target)
+        instruction = Self.instruction(id: id, source: source, target: target)
         if id == Self.personal, let recording {
             self.recording = recording
             presetVoice = nil
@@ -110,7 +117,7 @@ final class CosyVoice: OutputVoice {
                 if await !engine.prepared {
                     try await engine.prepare(pack, reference: reference())
                 }
-                let samples = try await engine.render(text, language: language)
+                let samples = try await engine.render(text, language: language, instruction: instruction)
                 for start in stride(from: 0, to: samples.count, by: 1920) {
                     try Task.checkCancellation()
                     let end = min(start + 1920, samples.count)
@@ -144,17 +151,19 @@ private actor NativeCosyEngine {
         try Task.checkCancellation()
         let tokenizer = try SpeechTokenizerModel.fromSafetensors(
             at: pack.root.appending(path: "speech_tokenizer.safetensors"))
+        try Task.checkCancellation()
         let speaker = try await CamPlusPlusSpeaker.fromPretrained(cacheDir: pack.root, offlineMode: true)
+        try Task.checkCancellation()
         let samples = reference.audio.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
         let profile = try model.extractVoiceProfile(audio: samples, sampleRate: Int(reference.rate),
             speechTokenizer: tokenizer, camppSpeaker: speaker, referenceTranscript: reference.transcript)
         voice = (model, profile)
     }
 
-    func render(_ text: String, language: String) throws -> [Float] {
+    func render(_ text: String, language: String, instruction: String) throws -> [Float] {
         try Task.checkCancellation()
         guard let (model, profile) = voice else { throw RelayError.cosy }
-        let samples = model.synthesize(text: text, voiceProfile: profile, language: language)
+        let samples = model.synthesize(text: text, voiceProfile: profile, language: language, instruction: instruction)
         try Task.checkCancellation()
         guard !samples.isEmpty, samples.allSatisfy(\.isFinite) else { throw RelayError.cosy }
         return samples

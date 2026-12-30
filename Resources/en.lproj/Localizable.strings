@@ -231,3 +231,4 @@
 "가상 마이크 끄기" = "Turn off virtual mic";
 "처리 중..." = "Busy";
 "참조 녹음을 받아쓰지 못했습니다. 입력 언어와 녹음 언어가 일치하는지, Apple Speech 언어 팩이 설치됐는지 확인하세요." = "Cannot transcribe the reference. Match the input language to the recording and check the Apple Speech language pack.";
+"검증 완료" = "Files verified";

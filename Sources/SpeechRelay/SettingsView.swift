@@ -29,6 +29,7 @@ struct SettingsView: View {
     @State private var showingRecorder = false
     @State private var confirmDownload = false
     @State private var download: Task<Void, Never>?
+    @State private var cosyProgress: CosyPack.Progress?
     @State private var recording: Bool
     @State private var folder: URL?
     @State private var preview: Task<Void, Never>?
@@ -259,8 +260,15 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 if busy {
-                    ProgressView().controlSize(.small)
-                    Text(ui("모델을 다운로드하고 검증하고 있습니다."))
+                    if let progress = cosyProgress {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(ui("검증 완료") + " \(progress.verified)/\(progress.total) - " + progress.file)
+                                .font(.callout).monospacedDigit().lineLimit(1)
+                            ProgressView(value: Double(progress.verified), total: Double(progress.total))
+                        }
+                    } else {
+                        Text(ui("모델을 다운로드하고 검증하고 있습니다."))
+                    }
                     Button(ui("중단")) { download?.cancel() }
                 } else {
                     Text(ui("실험 기능입니다. 실시간 통역이 지연될 수 있습니다."))
@@ -308,11 +316,11 @@ struct SettingsView: View {
                 error = nil
                 model.note(.downloadStarted)
                 download = Task {
-                    defer { busy = false; download = nil }
+                    defer { busy = false; download = nil; cosyProgress = nil }
                     do {
-                        try await model.cosyPack.install()
+                        try await model.cosyPack.install { cosyProgress = $0 }
                         model.note(.downloadCompleted)
-                    } catch is CancellationError {
+                    } catch where Task.isCancelled || error is CancellationError {
                         model.note(.downloadCancelled)
                     } catch {
                         model.note(.downloadFailed)
