@@ -32,11 +32,15 @@ jobs:
       - name: Test
         run: |
           xcodebuild -version
-          swift test -c release -Xswiftc -warnings-as-errors
+          swift test --disable-keychain --disable-netrc --only-use-versions-from-resolved-file -c release -Xswiftc -warnings-as-errors
       - name: Build and verify packages
         env:
           RELEASE_TAG: ${{ inputs.publish && github.ref_name || '' }}
         run: scripts/package-release.sh -Xswiftc -warnings-as-errors
+      - name: Synthesize with each bundled English voice
+        env:
+          RELAY_PHONON_PACK: dist/Speech Relay.app/Contents/Resources/Phonon
+        run: swift test --disable-keychain --disable-netrc -c release --skip-build --no-parallel --filter PhononPackTests
       - name: Upload ZIPs and checksums
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
