@@ -43,7 +43,15 @@ final class SessionModel {
     var supportsPhonon: Bool { target == .english && phononPack != nil }
     var voiceID: String { voices[target.rawValue] ?? (supportsPhonon ? PhononSpeaker.zoey.id : "") }
 
-    func outputVoice(identifier: String) throws -> any OutputVoice {
+    var cosyPack: CosyPack { CosyPack(root: library.root.appending(path: "CosyVoice3-v1")) }
+    var hasPresets: Bool { phononPack != nil }
+    var referenceKey: String { "cosyReference." + target.rawValue }
+    var referenceURL: URL? { defaults.string(forKey: referenceKey).map { URL(filePath: $0) } }
+
+    func outputVoice(identifier: String, reference: URL? = nil) throws -> any OutputVoice {
+        if identifier.hasPrefix("cosyvoice3/") {
+            return try CosyVoice(pack: cosyPack, id: identifier, phonon: phononPack, recording: reference ?? referenceURL)
+        }
         if let speaker = PhononSpeaker.allCases.first(where: { $0.id == identifier }) {
             guard target == .english, let phononPack else { throw RelayError.phonon }
             return PhononVoice(pack: phononPack, speaker: speaker)
@@ -52,13 +60,14 @@ final class SessionModel {
     }
 
     func applySettings(voiceID: String, recordingFolder: URL?, models: ModelSettings? = nil,
-                       saveAudio: Bool = true, saveText: Bool = false) {
+                       saveAudio: Bool = true, saveText: Bool = false, reference: URL? = nil) {
         guard !active else { return }
         if let models {
             models.store(in: &modelChoices, source: source, target: target)
             defaults.set(modelChoices, forKey: "modelChoices")
         }
         // An empty ID explicitly selects the system default even when Phonon is available.
+        defaults.set(voiceID == CosyVoice.personal ? reference?.path : nil, forKey: referenceKey)
         voices[target.rawValue] = voiceID
         defaults.set(voices, forKey: "voices")
         self.recordingFolder = saveAudio || saveText ? recordingFolder : nil

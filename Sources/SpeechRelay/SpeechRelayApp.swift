@@ -58,6 +58,10 @@ struct RelayView: View {
         .padding(.bottom, 24)
         .frame(minWidth: 650, minHeight: 550)
         .background(Color(nsColor: .windowBackgroundColor))
+        // Clear the initial button selection once, preserving Tab navigation.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeMainNotification).first()) { event in
+            (event.object as? NSWindow)?.makeFirstResponder(nil)
+        }
         .sheet(isPresented: $showingSettings) { SettingsView(model: model) }
         .onDisappear { model.shutdown() }
         .task(id: model.virtualMic?.device) {

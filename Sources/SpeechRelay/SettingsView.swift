@@ -20,7 +20,11 @@ struct SettingsView: View {
     private let voices: [AVSpeechSynthesisVoice]
     @Environment(\.dismiss) private var dismiss
     @State private var selected: String
-    @State private var otherEngineVoice: String?
+    private enum Engine { case apple, phonon, cosy }
+    @State private var choices: [Engine: String] = [:]
+    @State private var reference: URL?
+    @State private var confirmDownload = false
+    @State private var download: Task<Void, Never>?
     @State private var recording: Bool
     @State private var folder: URL?
     @State private var preview: Task<Void, Never>?
@@ -31,6 +35,7 @@ struct SettingsView: View {
     init(model: SessionModel) {
         self.model = model
         voices = AppleVoice.choices(for: model.target)
+        _reference = State(initialValue: model.referenceURL)
         _selected = State(initialValue: model.voiceID)
         _selection = State(initialValue: model.models)
         _recording = State(initialValue: model.savesAudio)
@@ -38,12 +43,36 @@ struct SettingsView: View {
         _folder = State(initialValue: model.recordingFolder)
     }
 
-    private var usesPhonon: Bool {
-        model.supportsPhonon && PhononSpeaker.allCases.contains { $0.id == selected }
+    private var engine: Engine {
+        if selected.hasPrefix("cosyvoice3/") { return .cosy }
+        if PhononSpeaker.allCases.contains(where: { $0.id == selected }) { return .phonon }
+        return .apple
+    }
+
+    private func selectEngine(_ next: Engine) {
+        guard next != engine else { return }
+        choices[engine] = selected
+        switch next {
+        case .apple: selected = choices[next] ?? ""
+        case .phonon: selected = choices[next] ?? PhononSpeaker.zoey.id
+        case .cosy:
+            selected = choices[next] ?? (model.hasPresets ? CosyVoice.preset(.zoey) : CosyVoice.personal)
+            confirmDownload = !model.cosyPack.ready
+        }
     }
 
     private var unavailable: Bool {
-        !usesPhonon && !selected.isEmpty && !voices.contains { $0.identifier == selected }
+        switch engine {
+        case .apple: return !selected.isEmpty && !voices.contains { $0.identifier == selected }
+        case .phonon: return !model.supportsPhonon
+        case .cosy:
+            guard model.cosyPack.ready else { return true }
+            if selected == CosyVoice.personal {
+                guard let reference else { return true }
+                return !FileManager.default.isReadableFile(atPath: reference.path)
+            }
+            return !model.hasPresets || !PhononSpeaker.allCases.contains { CosyVoice.preset($0) == selected }
+        }
     }
 
     private var saving: Bool { recording || saveText }
@@ -54,6 +83,8 @@ struct SettingsView: View {
             selection.translation.isMLX && model.library.installed(selection.translation.rawValue) == nil {
             return "모델 탭에서 선택한 MLX 모델을 다운로드하세요."
         }
+        if engine == .cosy && !model.cosyPack.ready { return "목소리 탭에서 CosyVoice를 설치하세요." }
+        if selected == CosyVoice.personal && unavailable { return "목소리 탭에서 본인의 WAV 녹음을 선택하세요." }
         if unavailable { return "목소리 탭에서 사용할 수 있는 음성을 선택하세요." }
         if saving && folder == nil { return "기록 및 로그에서 저장 폴더를 선택하세요." }
         return nil
@@ -102,7 +133,7 @@ struct SettingsView: View {
                 Button("취소") { dismiss() }.keyboardShortcut(.cancelAction).disabled(busy)
                 Button("저장") {
                     model.applySettings(voiceID: selected, recordingFolder: saving ? folder : nil,
-                                        models: selection, saveAudio: recording, saveText: saveText)
+                                        models: selection, saveAudio: recording, saveText: saveText, reference: reference)
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
@@ -111,7 +142,7 @@ struct SettingsView: View {
         }
         .frame(width: 540).padding(24)
         .interactiveDismissDisabled(busy)
-        .onDisappear { stopPreview() }
+        .onDisappear { stopPreview(); download?.cancel() }
         .onChange(of: model.devices.preview) { stopPreview() }
     }
 
@@ -149,23 +180,22 @@ struct SettingsView: View {
     private var voicePanel: some View {
         VStack(alignment: .leading, spacing: 10) {
             Label("\(model.target.name) 목소리", systemImage: "waveform").font(.headline)
-            if model.supportsPhonon {
-                Picker("음성 엔진", selection: Binding(
-                    get: { usesPhonon },
-                    set: { usePhonon in
-                        guard usePhonon != usesPhonon else { return }
-                        let previous = selected
-                        selected = otherEngineVoice ?? (usePhonon ? PhononSpeaker.zoey.id : "")
-                        otherEngineVoice = previous
-                    }
-                )) {
-                    Text("Phonon 31M").tag(true)
-                    Text("Apple").tag(false)
-                }.pickerStyle(.segmented)
-            }
+            Picker("음성 엔진", selection: Binding(get: { engine }, set: { selectEngine($0) })) {
+                if model.supportsPhonon { Text("Phonon 31M").tag(Engine.phonon) }
+                Text("Apple").tag(Engine.apple)
+                Text("CosyVoice 3").tag(Engine.cosy)
+            }.pickerStyle(.segmented).disabled(busy)
+            if engine == .cosy { cosyControls }
             HStack {
                 Picker("목소리", selection: $selected) {
-                    if usesPhonon {
+                    if engine == .cosy {
+                        if model.hasPresets {
+                            ForEach(PhononSpeaker.allCases, id: \.id) { item in
+                                Text(item.label).tag(CosyVoice.preset(item))
+                            }
+                        }
+                        Text("내 목소리").tag(CosyVoice.personal)
+                    } else if engine == .phonon {
                         ForEach(PhononSpeaker.allCases, id: \.id) { item in
                             Text(item.label).tag(item.id)
                         }
@@ -177,13 +207,13 @@ struct SettingsView: View {
                         }
                     }
                 }
-                .labelsHidden()
+                .labelsHidden().disabled(busy)
                 .onChange(of: selected) { stopPreview(); error = nil }
                 Button(preview == nil ? "미리 듣기" : "듣기 중지",
                        systemImage: preview == nil ? "play.fill" : "stop.fill") {
                     if preview == nil { startPreview() } else { stopPreview() }
                 }
-                .disabled(unavailable || model.devices.preview == nil || model.virtualMic != nil)
+                .disabled(busy || unavailable || model.devices.preview == nil || model.virtualMic != nil)
             }
             Text(model.target.example).foregroundStyle(.secondary)
             Group {
@@ -195,6 +225,65 @@ struct SettingsView: View {
                     Text("이 Mac에서만 재생합니다. 목소리는 출력 언어별로 저장됩니다.")
                 }
             }.font(.callout).foregroundStyle(.secondary)
+        }
+    }
+
+    private var cosyControls: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                if busy {
+                    ProgressView().controlSize(.small)
+                    Text("실행 환경과 모델을 설치하고 있습니다.")
+                    Button("중단") { download?.cancel() }
+                } else {
+                    Text("실험 기능입니다. 실시간 통역이 지연될 수 있습니다.")
+                    Spacer()
+                    Button(model.cosyPack.ready ? "설치 확인 및 복구" : "다운로드") { confirmDownload = true }
+                }
+            }
+            if selected == CosyVoice.personal {
+                Text("본인 목소리만 담긴 조용한 환경의 WAV 파일(3-30초)을 선택하세요. 이 Mac에서만 처리하며 원본 파일이 필요합니다.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Text(reference?.lastPathComponent ?? "선택한 파일 없음").lineLimit(1).truncationMode(.middle)
+                    Button("녹음 선택...") {
+                        stopPreview()
+                        let panel = NSOpenPanel()
+                        panel.allowedContentTypes = [.wav]
+                        guard panel.runModal() == .OK, let url = panel.url else { return }
+                        do {
+                            _ = try CosyReference.recording(url)
+                            reference = url
+                            error = nil
+                        } catch {
+                            self.error = "3-30초의 음성이 포함된 모노 또는 스테레오 WAV를 선택하세요."
+                        }
+                    }
+                }
+            }
+        }
+        .alert("CosyVoice 3 설치", isPresented: $confirmDownload) {
+            Button("취소", role: .cancel) {}
+            Button("동의하고 다운로드") {
+                stopPreview()
+                busy = true
+                error = nil
+                model.note(.downloadStarted)
+                download = Task {
+                    defer { busy = false; download = nil }
+                    do {
+                        try await model.cosyPack.install()
+                        model.note(.downloadCompleted)
+                    } catch is CancellationError {
+                        model.note(.downloadCancelled)
+                    } catch {
+                        model.note(.downloadFailed)
+                        self.error = error.localizedDescription
+                    }
+                }
+            }
+        } message: {
+            Text("uv로 전용 Python 환경을 설치하고 Hugging Face에서 모델과 토크나이저(약 2.2GB)를 받습니다. 실행 환경을 포함해 약 5GB의 여유 공간이 필요합니다. 녹음과 대화 내용은 전송하지 않습니다.")
         }
     }
 
@@ -258,7 +347,7 @@ struct SettingsView: View {
             defer { if !Task.isCancelled { stopPreview() } }
             do {
                 guard let device = AudioDevices.scan().preview else { throw RelayError.deviceChanged }
-                let selectedVoice = try model.outputVoice(identifier: selected)
+                let selectedVoice = try model.outputVoice(identifier: selected, reference: reference)
                 voice = selectedVoice
                 for try await block in selectedVoice.synthesize(model.target.example) {
                     try Task.checkCancellation()
